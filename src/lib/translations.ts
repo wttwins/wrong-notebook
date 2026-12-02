@@ -102,6 +102,7 @@ export const translations = {
             cropProgress: "Cropping photo {n} / {m}",
             removePhoto: "Remove this photo",
             startAnalyze: "Analyze {n} photos",
+            multiPhotoHint: "You can select multiple photos of one question (in order) — e.g. a long question split across shots",
         },
         editor: {
             title: "Review & Correct",
@@ -817,6 +818,7 @@ export const translations = {
             cropProgress: "正在裁剪第 {n} / {m} 张",
             removePhoto: "移除这张照片",
             startAnalyze: "开始分析（{n} 张）",
+            multiPhotoHint: "一道题拍不下可一次选择多张照片（按顺序），AI 会合并为完整题目",
         },
         editor: {
             title: "校对与保存",

@@ -35,6 +35,8 @@ interface CorrectionEditorProps {
     onSave: (data: ParsedQuestionWithSubject) => Promise<void>;
     onCancel: () => void;
     imagePreview?: string | null;
+    /** 多图错题的全部原图（按顺序）；单图场景仅传 imagePreview */
+    imagePreviews?: string[];
     initialSubjectId?: string;
     aiTimeout?: number;
 }
@@ -46,7 +48,7 @@ type ReanswerErrorMessages = {
     responseError?: string;
 };
 
-export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, initialSubjectId, aiTimeout }: CorrectionEditorProps) {
+export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, imagePreviews, initialSubjectId, aiTimeout }: CorrectionEditorProps) {
     const [data, setData] = useState<ParsedQuestionWithSubject>({
         ...initialData,
         wrongAnswerText: initialData.wrongAnswerText || "",
@@ -99,10 +101,13 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 language,
                 subject: data.subject,
                 imagePreview,
+                imagePreviews,
                 gradeSemester: data.gradeSemester,
             });
 
-            if (requestBody.imageBase64) {
+            if (requestBody.imagesBase64 && requestBody.imagesBase64.length > 0) {
+                console.log(`[Reanswer] Sending ${requestBody.imagesBase64.length} images + text (Images available for mistake analysis)`);
+            } else if (requestBody.imageBase64) {
                 console.log("[Reanswer] Sending image + text (Image available for mistake analysis)");
             } else {
                 console.log("[Reanswer] Sending text only (No image available)");

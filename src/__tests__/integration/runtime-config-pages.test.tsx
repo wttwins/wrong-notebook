@@ -118,6 +118,8 @@ describe('ordinary-user pages consume the safe long runtime timeout', () => {
         await render(Page);
         await click('[data-testid="select-fixture-image"]');
         await click('[data-testid="crop-fixture-image"]');
+        // 多图编排：裁剪完成后需点击"开始分析（1 张）"确认按钮才发起分析
+        await clickLabel(translations.zh.upload.startAnalyze.replace('{n}', '1'));
         expectRuntimeOnly();
         expectRequestTimeout('/api/analyze');
         expect(timerSpy.mock.calls.some(([, delay]) => delay === configuredTimeout + 10000)).toBe(true);

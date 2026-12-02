@@ -265,6 +265,9 @@ export function UploadZone({ onImagesSelect, isAnalyzing }: UploadZoneProps) {
                                 <p className="mt-2 text-xs text-muted-foreground">
                                     {t.upload.support}
                                 </p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    {t.upload.multiPhotoHint}
+                                </p>
                             </div>
                         </CardContent>
                     </Card>
