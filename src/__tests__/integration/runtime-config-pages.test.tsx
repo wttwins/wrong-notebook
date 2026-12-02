@@ -23,8 +23,8 @@ vi.mock('next-auth/react', () => ({ signOut: vi.fn() }));
 vi.mock('@/lib/frontend-logger', () => ({ frontendLogger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
 vi.mock('@/lib/image-utils', () => ({ processImageFile: vi.fn(async () => 'fixture-image-base64') }));
 vi.mock('@/components/upload-zone', () => ({
-    UploadZone: ({ onImageSelect }: { onImageSelect: (file: File) => void }) =>
-        <button data-testid="select-fixture-image" onClick={() => onImageSelect(new File(['fixture'], 'fixture.jpg'))}>Upload fixture</button>,
+    UploadZone: ({ onImagesSelect }: { onImagesSelect: (files: File[]) => void }) =>
+        <button data-testid="select-fixture-image" onClick={() => onImagesSelect([new File(['fixture'], 'fixture.jpg')])}>Upload fixture</button>,
 }));
 vi.mock('@/components/image-cropper', () => ({
     ImageCropper: ({ open, onCropComplete }: { open: boolean; onCropComplete: (blob: Blob) => void }) =>

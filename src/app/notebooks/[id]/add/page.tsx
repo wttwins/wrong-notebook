@@ -393,7 +393,7 @@ export default function AddErrorPage() {
                         </div>
 
                         {inputMode === "image" ? (
-                            <UploadZone onImageSelect={onImageSelect} isAnalyzing={analysisStep !== 'idle'} />
+                            <UploadZone onImagesSelect={(files) => onImageSelect(files[0])} isAnalyzing={analysisStep !== 'idle'} />
                         ) : (
                             <TextInputZone
                                 onSubmit={handleTextSubmit}

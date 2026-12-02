@@ -99,6 +99,9 @@ export const translations = {
             screenshotPermissionDenied: "Screenshot permission denied",
             screenshotComplete: "Screenshot captured! Returning to upload page...",
             tapToSelect: "Tap here to choose or take a photo",
+            cropProgress: "Cropping photo {n} / {m}",
+            removePhoto: "Remove this photo",
+            startAnalyze: "Analyze {n} photos",
         },
         editor: {
             title: "Review & Correct",
@@ -811,6 +814,9 @@ export const translations = {
             screenshotPermissionDenied: "截图权限被拒绝",
             screenshotComplete: "截图完成！正在返回上传页面...",
             tapToSelect: "点此选择图片或拍照",
+            cropProgress: "正在裁剪第 {n} / {m} 张",
+            removePhoto: "移除这张照片",
+            startAnalyze: "开始分析（{n} 张）",
         },
         editor: {
             title: "校对与保存",

@@ -19,11 +19,12 @@ declare global {
 }
 
 interface UploadZoneProps {
-    onImageSelect: (file: File) => void;  // 改为传递 File 对象
+    /** 选中图片回调：多选/截图统一传数组（截图为单元素数组），顺序即选择顺序 */
+    onImagesSelect: (files: File[]) => void;
     isAnalyzing: boolean;
 }
 
-export function UploadZone({ onImageSelect, isAnalyzing }: UploadZoneProps) {
+export function UploadZone({ onImagesSelect, isAnalyzing }: UploadZoneProps) {
     const { t } = useLanguage();
     const [isScreenshotting, setIsScreenshotting] = useState(false);
     const [isClient, setIsClient] = useState(false);
@@ -39,13 +40,12 @@ export function UploadZone({ onImageSelect, isAnalyzing }: UploadZoneProps) {
 
     const onDrop = useCallback(
         (acceptedFiles: File[]) => {
-            const file = acceptedFiles[0];
-            if (file) {
-                // 直接传递 File 对象，让父组件处理压缩
-                onImageSelect(file);
+            if (acceptedFiles.length > 0) {
+                // 多选：全部按选择顺序交给父组件编排
+                onImagesSelect(acceptedFiles);
             }
         },
-        [onImageSelect]
+        [onImagesSelect]
     );
 
     const { getRootProps, isDragActive } = useDropzone({
@@ -53,7 +53,6 @@ export function UploadZone({ onImageSelect, isAnalyzing }: UploadZoneProps) {
         accept: {
             "image/*": [".jpeg", ".jpg", ".png"],
         },
-        maxFiles: 1,
         disabled: isAnalyzing,
     });
 
@@ -61,8 +60,8 @@ export function UploadZone({ onImageSelect, isAnalyzing }: UploadZoneProps) {
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (file) onImageSelect(file);
+        const files = Array.from(e.target.files ?? []);
+        if (files.length > 0) onImagesSelect(files);
         // 重置 value，否则连续选择同一文件不会再触发 change
         e.target.value = "";
     };
@@ -177,7 +176,7 @@ export function UploadZone({ onImageSelect, isAnalyzing }: UploadZoneProps) {
                     const file = new File([blob], `screenshot-${Date.now()}.png`, {
                         type: 'image/png'
                     });
-                    onImageSelect(file);
+                    onImagesSelect([file]);
                     console.log('✅ 截图完成，当前页面未跳转');
                 } else {
                     alert('截图转换失败');
@@ -234,6 +233,7 @@ export function UploadZone({ onImageSelect, isAnalyzing }: UploadZoneProps) {
                             ref={fileInputRef}
                             type="file"
                             accept="image/jpeg,image/png,image/*"
+                            multiple
                             className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                             disabled={isAnalyzing}
                             onChange={handleFileChange}
