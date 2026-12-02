@@ -22,6 +22,8 @@ export const translations = {
             cropper: {
                 title: "Crop Image",
                 hint: "💡 Drag to adjust crop area",
+                rotateLeft: "Rotate left 90°",
+                rotateRight: "Rotate right 90°",
             },
             progress: {
                 compressing: "Compressing image...",
@@ -732,6 +734,8 @@ export const translations = {
             cropper: {
                 title: "裁剪图片",
                 hint: "💡 拖动选框调整裁剪区域",
+                rotateLeft: "左转 90°",
+                rotateRight: "右转 90°",
             },
             progress: {
                 compressing: "正在压缩图片...",
