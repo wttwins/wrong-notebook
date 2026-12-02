@@ -87,6 +87,7 @@ model ErrorItem {
   subject   Subject? @relation(fields: [subjectId], references: [id], onDelete: Cascade)
 
   originalImageUrl String
+  originalImages   String? // JSON 数组，按顺序存全部原图 data URL（含第一张）；旧数据为 null
   ocrText          String?
 
   // AI Analysis
