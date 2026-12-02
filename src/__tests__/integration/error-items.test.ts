@@ -222,6 +222,90 @@ describe('/api/error-items', () => {
             expect(data.message).toBeDefined(); // 可能返回不同的消息
         });
 
+        it('带 originalImages 多图时应以 JSON 数组落库且顺序一致', async () => {
+            const images = [
+                'data:image/jpeg;base64,img1',
+                'data:image/jpeg;base64,img2',
+                'data:image/jpeg;base64,img3',
+            ];
+            const errorItemData = {
+                questionText: '多图题目',
+                answerText: '答案',
+                analysis: '解析',
+                knowledgePoints: [],
+                originalImageUrl: images[0],
+                originalImages: images,
+            };
+
+            const createdItem = {
+                id: 'error-item-multi',
+                ...errorItemData,
+                userId: 'user-123',
+                masteryLevel: 0,
+            };
+            mocks.mockPrismaErrorItem.create.mockResolvedValue(createdItem);
+
+            const request = new Request('http://localhost/api/error-items', {
+                method: 'POST',
+                body: JSON.stringify(errorItemData),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+            expect(response.status).toBe(201);
+
+            const createData = mocks.mockPrismaErrorItem.create.mock.calls[0][0].data;
+            expect(createData.originalImageUrl).toBe(images[0]);
+            expect(JSON.parse(createData.originalImages)).toEqual(images);
+        });
+
+        it('仅带旧字段 originalImageUrl 时 originalImages 应为 null', async () => {
+            const errorItemData = {
+                questionText: '单图题目',
+                answerText: '答案',
+                analysis: '解析',
+                knowledgePoints: [],
+                originalImageUrl: 'data:image/jpeg;base64,only',
+            };
+
+            mocks.mockPrismaErrorItem.create.mockResolvedValue({
+                id: 'error-item-legacy',
+                ...errorItemData,
+                userId: 'user-123',
+                masteryLevel: 0,
+            });
+
+            const request = new Request('http://localhost/api/error-items', {
+                method: 'POST',
+                body: JSON.stringify(errorItemData),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+            expect(response.status).toBe(201);
+
+            const createData = mocks.mockPrismaErrorItem.create.mock.calls[0][0].data;
+            expect(createData.originalImages).toBeNull();
+        });
+
+        it('originalImages 超过 5 张应返回 400', async () => {
+            const errorItemData = {
+                questionText: '超限题目',
+                knowledgePoints: [],
+                originalImageUrl: 'data:image/jpeg;base64,first',
+                originalImages: ['a', 'b', 'c', 'd', 'e', 'f'],
+            };
+
+            const request = new Request('http://localhost/api/error-items', {
+                method: 'POST',
+                body: JSON.stringify(errorItemData),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+            expect(response.status).toBe(400);
+        });
+
         it('应该自动计算年级学期（如果未提供）', async () => {
             const errorItemData = {
                 questionText: '题目',

@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
+import { getOriginalImages } from "@/lib/error-item-images";
 import { TagInput } from "@/components/tag-input";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -37,6 +38,7 @@ interface ErrorItemDetail {
     tags: KnowledgeTag[]; // 新的标签关联
     masteryLevel: number;
     originalImageUrl: string;
+    originalImages?: string | null;
     referenceImageUrl?: string | null;
     wrongAnswerImageUrl?: string | null;
     userNotes: string | null;
@@ -55,6 +57,8 @@ export default function ErrorDetailPage() {
     const router = useRouter();
     const { t, language } = useLanguage();
     const [item, setItem] = useState<ErrorItemDetail | null>(null);
+    // 原图列表：新数据多图按顺序，旧数据回退单图
+    const originalImages = item ? getOriginalImages(item) : [];
     const [loading, setLoading] = useState(true);
     const [isEditingNotes, setIsEditingNotes] = useState(false);
     const [notesInput, setNotesInput] = useState("");
@@ -532,7 +536,18 @@ export default function ErrorDetailPage() {
                                 <Button variant="outline" size="sm" onClick={() => setShowQuestionImage(!showQuestionImage)} className="flex items-center gap-2">
                                     {showQuestionImage ? <><EyeOff className="h-4 w-4 md:h-6 md:w-6" />隐藏原题图片</> : <><ImageIcon className="h-4 w-4 md:h-6 md:w-6" />查看原题图片</>}
                                 </Button>
-                                {showQuestionImage && <div className="mt-4"><img src={item.originalImageUrl} alt={t.detail.originalProblem || "Original Problem"} className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}
+                                {showQuestionImage && (
+                                    <div className="mt-4 space-y-3">
+                                        {originalImages.map((img, idx) => (
+                                            <div key={idx}>
+                                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                <img src={img} alt={`${t.detail.originalProblem || "Original Problem"} ${idx + 1}`} className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} />
+                                                {originalImages.length > 1 && <p className="text-xs text-muted-foreground mt-1 text-center">{idx + 1} / {originalImages.length}</p>}
+                                            </div>
+                                        ))}
+                                        <p className="text-xs text-muted-foreground text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </CardContent>
@@ -591,19 +606,25 @@ export default function ErrorDetailPage() {
                         className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
                         onClick={() => setIsImageViewerOpen(false)}
                     >
-                        <div className="relative max-w-7xl max-h-full">
+                        <div className="relative max-w-7xl max-h-full overflow-y-auto">
                             <button
                                 className="absolute -top-12 right-0 text-white hover:text-gray-300 text-lg font-semibold bg-black/50 px-4 py-2 rounded"
                                 onClick={() => setIsImageViewerOpen(false)}
                             >
                                 {t.detail?.close || '✕ Close'}
                             </button>
-                            <img
-                                src={item.originalImageUrl}
-                                alt="Full size"
-                                className="max-w-full max-h-[90vh] object-contain rounded-lg"
-                                onClick={(e) => e.stopPropagation()}
-                            />
+                            <div className="space-y-4">
+                                {originalImages.map((img, idx) => (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                        key={idx}
+                                        src={img}
+                                        alt={originalImages.length > 1 ? `Full size ${idx + 1}/${originalImages.length}` : 'Full size'}
+                                        className="max-w-full max-h-[90vh] object-contain rounded-lg"
+                                        onClick={(e) => e.stopPropagation()}
+                                    />
+                                ))}
+                            </div>
                             <p className="text-center text-white/70 text-sm mt-4">
                                 {t.detail?.clickOutside || 'Click outside to close'}
                             </p>
