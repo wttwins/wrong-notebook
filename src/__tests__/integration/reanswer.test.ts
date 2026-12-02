@@ -120,11 +120,12 @@ describe('/api/reanswer', () => {
             const response = await POST(request);
 
             expect(response.status).toBe(200);
+            // 新契约：路由将 imageBase64 归一化为 AnalyzeImageInput[]（data URL 解析出 mimeType）
             expect(mocks.mockAIService.reanswerQuestion).toHaveBeenCalledWith(
                 expect.any(String),
                 'zh',
                 '数学',
-                imageBase64,
+                [{ mimeType: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCA...' }],
                 undefined
             );
         });

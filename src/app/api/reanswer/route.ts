@@ -20,13 +20,35 @@ export async function POST(req: Request) {
 
     try {
         const body = await req.json();
-        const { questionText, language = 'zh', subject, imageBase64, gradeSemester } = body;
+        const { questionText, language = 'zh', subject, imageBase64, imagesBase64, gradeSemester } = body;
+
+        // 归一化图片输入：imagesBase64[]（新，多图按顺序）兼容旧 imageBase64（单图）
+        // 每项可为 data: URL 或裸 base64，统一解析为 { base64, mimeType }
+        const images: { base64: string; mimeType?: string }[] = [];
+        if (Array.isArray(imagesBase64)) {
+            for (const item of imagesBase64) {
+                if (typeof item !== 'string' || !item) continue;
+                const m = item.match(/^data:([^;]+);base64,(.+)$/);
+                if (m) {
+                    images.push({ mimeType: m[1], base64: m[2] });
+                } else {
+                    images.push({ base64: item });
+                }
+            }
+        } else if (typeof imageBase64 === 'string' && imageBase64) {
+            const m = imageBase64.match(/^data:([^;]+);base64,(.+)$/);
+            if (m) {
+                images.push({ mimeType: m[1], base64: m[2] });
+            } else {
+                images.push({ base64: imageBase64 });
+            }
+        }
 
         logger.debug({
             questionLength: questionText?.length,
             language,
             subject,
-            hasImage: !!imageBase64,
+            imageCount: images.length,
             gradeSemester
         }, 'Reanswer request received');
 
@@ -37,8 +59,8 @@ export async function POST(req: Request) {
 
         const aiService = getAIService();
 
-        // 根据是否有图片选择不同的重新解题方式
-        const result = await aiService.reanswerQuestion(questionText, language, subject, imageBase64, gradeSemester);
+        // 根据是否有图片选择不同的重新解题方式（多图按顺序传给 AI）
+        const result = await aiService.reanswerQuestion(questionText, language, subject, images.length > 0 ? images : undefined, gradeSemester);
 
         logger.info('Reanswer successful');
 
