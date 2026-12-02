@@ -130,6 +130,38 @@ describe('/api/reanswer', () => {
             );
         });
 
+        it('应该支持 imagesBase64 多图数组（按顺序归一化）', async () => {
+            const aiResult = {
+                answerText: '∠A = 60°',
+                analysis: '根据三角形内角和定理...',
+                knowledgePoints: ['三角形'],
+            };
+            mocks.mockAIService.reanswerQuestion.mockResolvedValue(aiResult);
+
+            const request = new Request('http://localhost/api/reanswer', {
+                method: 'POST',
+                body: JSON.stringify({
+                    questionText: '求图中 ∠A 的度数',
+                    language: 'zh',
+                    subject: '数学',
+                    imagesBase64: [
+                        'data:image/png;base64,AAAA',
+                        'BBBBbase64',
+                    ],
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+
+            expect(response.status).toBe(200);
+            const callArgs = mocks.mockAIService.reanswerQuestion.mock.calls[0];
+            expect(callArgs[3]).toEqual([
+                { mimeType: 'image/png', base64: 'AAAA' },
+                { base64: 'BBBBbase64' },
+            ]);
+        });
+
         it('应该支持英文语言', async () => {
             const aiResult = {
                 answerText: 'x = 3',

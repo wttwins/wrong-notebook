@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     },
     mockAIService: {
         analyzeImage: vi.fn(),
+        analyzeImages: vi.fn(),
     },
     mockSession: {
         user: {
@@ -61,6 +62,12 @@ import { getServerSession } from 'next-auth';
 describe('/api/analyze', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.mockAIService.analyzeImages.mockResolvedValue({
+            questionText: '多图题目',
+            answerText: '答案',
+            analysis: '解析',
+            knowledgePoints: [],
+        });
         vi.mocked(getServerSession).mockResolvedValue(mocks.mockSession);
     });
 
@@ -72,7 +79,7 @@ describe('/api/analyze', () => {
                 analysis: '移项得 x = 5 - 2 = 3',
                 knowledgePoints: ['一元一次方程', '移项'],
             };
-            mocks.mockAIService.analyzeImage.mockResolvedValue(aiResult);
+            mocks.mockAIService.analyzeImages.mockResolvedValue(aiResult);
             mocks.mockPrismaUser.findUnique.mockResolvedValue({
                 educationStage: 'junior_high',
                 enrollmentYear: 2024,
@@ -104,7 +111,7 @@ describe('/api/analyze', () => {
                 analysis: '解析',
                 knowledgePoints: [],
             };
-            mocks.mockAIService.analyzeImage.mockResolvedValue(aiResult);
+            mocks.mockAIService.analyzeImages.mockResolvedValue(aiResult);
 
             const request = new Request('http://localhost/api/analyze', {
                 method: 'POST',
@@ -119,10 +126,10 @@ describe('/api/analyze', () => {
 
             expect(response.status).toBe(200);
             // 验证 AI 服务被调用
-            expect(mocks.mockAIService.analyzeImage).toHaveBeenCalled();
-            // 验证解析后的 mimeType 被正确传递
-            const callArgs = mocks.mockAIService.analyzeImage.mock.calls[0];
-            expect(callArgs[1]).toBe('image/jpeg');
+            expect(mocks.mockAIService.analyzeImages).toHaveBeenCalled();
+            // 验证解析后的 mimeType 被正确传递（images[0].mimeType）
+            const images = mocks.mockAIService.analyzeImages.mock.calls[0][0];
+            expect(images[0].mimeType).toBe('image/jpeg');
         });
 
         it('应该拒绝缺少图像数据的请求', async () => {
@@ -149,7 +156,7 @@ describe('/api/analyze', () => {
             mocks.mockPrismaSubject.findUnique.mockResolvedValue({
                 name: '物理',
             });
-            mocks.mockAIService.analyzeImage.mockResolvedValue({
+            mocks.mockAIService.analyzeImages.mockResolvedValue({
                 questionText: '物理题目',
                 answerText: '答案',
                 analysis: '解析',
@@ -172,7 +179,7 @@ describe('/api/analyze', () => {
         });
 
         it('应该支持英文语言', async () => {
-            mocks.mockAIService.analyzeImage.mockResolvedValue({
+            mocks.mockAIService.analyzeImages.mockResolvedValue({
                 questionText: 'Solve: x + 2 = 5',
                 answerText: 'x = 3',
                 analysis: 'By transposition...',
@@ -196,7 +203,7 @@ describe('/api/analyze', () => {
         });
 
         it('应该处理 AI 认证错误', async () => {
-            mocks.mockAIService.analyzeImage.mockRejectedValue(
+            mocks.mockAIService.analyzeImages.mockRejectedValue(
                 new Error('AI_AUTH_ERROR: Invalid API key')
             );
 
@@ -217,7 +224,7 @@ describe('/api/analyze', () => {
         });
 
         it('应该处理 AI 连接错误', async () => {
-            mocks.mockAIService.analyzeImage.mockRejectedValue(
+            mocks.mockAIService.analyzeImages.mockRejectedValue(
                 new Error('AI_CONNECTION_FAILED')
             );
 
@@ -238,7 +245,7 @@ describe('/api/analyze', () => {
         });
 
         it('应该处理 AI 响应错误', async () => {
-            mocks.mockAIService.analyzeImage.mockRejectedValue(
+            mocks.mockAIService.analyzeImages.mockRejectedValue(
                 new Error('AI_RESPONSE_ERROR')
             );
 
@@ -259,7 +266,7 @@ describe('/api/analyze', () => {
         });
 
         it('应该处理 Zod 验证错误', async () => {
-            mocks.mockAIService.analyzeImage.mockRejectedValue(
+            mocks.mockAIService.analyzeImages.mockRejectedValue(
                 new Error('Zod validation failed')
             );
 
@@ -280,7 +287,7 @@ describe('/api/analyze', () => {
         });
 
         it('应该处理未知错误', async () => {
-            mocks.mockAIService.analyzeImage.mockRejectedValue(
+            mocks.mockAIService.analyzeImages.mockRejectedValue(
                 new Error('Unknown error')
             );
 
@@ -307,7 +314,7 @@ describe('/api/analyze', () => {
                 analysis: '解析',
                 knowledgePoints: ['方程', '一元一次方程'],
             };
-            mocks.mockAIService.analyzeImage.mockResolvedValue(aiResult);
+            mocks.mockAIService.analyzeImages.mockResolvedValue(aiResult);
             mocks.mockPrismaUser.findUnique.mockResolvedValue({
                 educationStage: 'junior_high',
                 enrollmentYear: 2024,
@@ -327,6 +334,91 @@ describe('/api/analyze', () => {
 
             expect(response.status).toBe(200);
             expect(data.knowledgePoints).toBeDefined();
+        });
+    });
+
+    describe('POST /api/analyze (多图请求体 imagesBase64)', () => {
+        const aiResult = {
+            questionText: '多图题目',
+            answerText: '答案',
+            analysis: '解析',
+            knowledgePoints: [],
+        };
+
+        it('应该按顺序解析 3 张图并调用 analyzeImages（data URL 与裸 base64 混用）', async () => {
+            mocks.mockAIService.analyzeImages.mockResolvedValue(aiResult);
+
+            const request = new Request('http://localhost/api/analyze', {
+                method: 'POST',
+                body: JSON.stringify({
+                    imagesBase64: [
+                        'data:image/png;base64,iVBORw0KGgoAAAANSU',
+                        'plainbase64data2',
+                        'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ',
+                    ],
+                    language: 'zh',
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+            expect(response.status).toBe(200);
+
+            expect(mocks.mockAIService.analyzeImages).toHaveBeenCalledTimes(1);
+            const callArgs = mocks.mockAIService.analyzeImages.mock.calls[0];
+            const images = callArgs[0];
+            expect(images).toHaveLength(3);
+            // 顺序保持
+            expect(images[0]).toEqual({ mimeType: 'image/png', base64: 'iVBORw0KGgoAAAANSU' });
+            expect(images[1]).toEqual({ base64: 'plainbase64data2' });
+            expect(images[2]).toEqual({ mimeType: 'image/jpeg', base64: '/9j/4AAQSkZJRgABAQ' });
+        });
+
+        it('旧字段 imageBase64 应归一化为单元素数组调用 analyzeImages', async () => {
+            mocks.mockAIService.analyzeImages.mockResolvedValue(aiResult);
+
+            const request = new Request('http://localhost/api/analyze', {
+                method: 'POST',
+                body: JSON.stringify({
+                    imageBase64: 'data:image/png;base64,iVBORw0KGgoAAAANSU',
+                    language: 'zh',
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+            expect(response.status).toBe(200);
+
+            const images = mocks.mockAIService.analyzeImages.mock.calls[0][0];
+            expect(images).toHaveLength(1);
+            expect(images[0]).toEqual({ mimeType: 'image/png', base64: 'iVBORw0KGgoAAAANSU' });
+        });
+
+        it('imagesBase64 为空数组应返回 400', async () => {
+            const request = new Request('http://localhost/api/analyze', {
+                method: 'POST',
+                body: JSON.stringify({ imagesBase64: [], language: 'zh' }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+            expect(response.status).toBe(400);
+        });
+
+        it('超过 5 张应返回 400 并提示上限', async () => {
+            const request = new Request('http://localhost/api/analyze', {
+                method: 'POST',
+                body: JSON.stringify({
+                    imagesBase64: ['a', 'b', 'c', 'd', 'e', 'f'].map(s => `data:image/png;base64,${s}`),
+                    language: 'zh',
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+            const data = await response.json();
+            expect(response.status).toBe(400);
+            expect(data.message).toContain('5');
         });
     });
 });

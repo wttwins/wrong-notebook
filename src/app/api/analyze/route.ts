@@ -10,6 +10,20 @@ import { createLogger } from "@/lib/logger";
 
 const logger = createLogger('api:analyze');
 
+/** 一次分析允许的最大图片张数 */
+const MAX_IMAGES = 5;
+
+/**
+ * 归一化单张图片输入：data: URL 解析出 mimeType，裸字符串按 base64 处理
+ */
+function normalizeImageInput(item: string): { base64: string; mimeType?: string } {
+    const matches = item.match(/^data:([^;]+);base64,(.+)$/);
+    if (matches) {
+        return { mimeType: matches[1], base64: matches[2] };
+    }
+    return { base64: item };
+}
+
 export async function POST(req: Request) {
     logger.info('Analyze API called');
 
@@ -23,28 +37,34 @@ export async function POST(req: Request) {
 
     try {
         const body = await req.json();
-        let { imageBase64, mimeType, language, subjectId } = body;
+        const { imageBase64, imagesBase64, language, subjectId } = body;
+
+        // 归一化图片输入：imagesBase64[]（新，多图按顺序）兼容旧 imageBase64（单图）
+        const images: { base64: string; mimeType?: string }[] = [];
+        if (Array.isArray(imagesBase64)) {
+            for (const item of imagesBase64) {
+                if (typeof item === 'string' && item) {
+                    images.push(normalizeImageInput(item));
+                }
+            }
+        } else if (typeof imageBase64 === 'string' && imageBase64) {
+            images.push(normalizeImageInput(imageBase64));
+        }
 
         logger.debug({
-            imageLength: imageBase64?.length,
-            mimeType,
+            imageCount: images.length,
             language,
             subjectId
         }, 'Request received');
 
-        if (!imageBase64) {
+        if (images.length === 0) {
             logger.warn('Missing image data');
             return badRequest("Missing image data");
         }
 
-        // Parse Data URL if present
-        if (imageBase64.startsWith('data:')) {
-            const matches = imageBase64.match(/^data:([^;]+);base64,(.+)$/);
-            if (matches) {
-                mimeType = matches[1];
-                imageBase64 = matches[2];
-                logger.debug({ mimeType, base64Length: imageBase64.length }, 'Parsed Data URL');
-            }
+        if (images.length > MAX_IMAGES) {
+            logger.warn({ imageCount: images.length }, 'Too many images');
+            return badRequest(`图片数量超出上限，一次最多 ${MAX_IMAGES} 张`);
         }
 
         // 先获取用户年级信息，用于动态生成 AI prompt 中的标签列表
@@ -101,9 +121,9 @@ export async function POST(req: Request) {
         };
         const subjectChinese = subjectName ? subjectNameMapping[subjectName] : null;
 
-        logger.info({ userGrade, userGradeSemester, subject: subjectChinese }, 'Calling AI service for image analysis');
+        logger.info({ userGrade, userGradeSemester, subject: subjectChinese, imageCount: images.length }, 'Calling AI service for image analysis');
         const aiService = getAIService();
-        const analysisResult = await aiService.analyzeImage(imageBase64, mimeType, language, userGrade, subjectChinese, userGradeSemester);
+        const analysisResult = await aiService.analyzeImages(images, language, userGrade, subjectChinese, userGradeSemester);
 
         logger.debug({
             knowledgePointsCount: analysisResult.knowledgePoints?.length,
