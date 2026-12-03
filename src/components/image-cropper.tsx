@@ -7,46 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RotateCcw, RotateCw } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { rotateImageDataUrl } from "@/lib/image-utils";
 
 interface ImageCropperProps {
     imageSrc: string;
     open: boolean;
     onClose: () => void;
     onCropComplete: (croppedImageBlob: Blob) => void;
-}
-
-/**
- * 将图片按 90° 步进旋转并重编码为 JPEG Blob（用于拍照方向不正的校正）。
- * 只在 90° 倍数下使用，无像素插值损失（仅一次 JPEG 重编码）。
- */
-async function rotateImageBy(src: string, degrees: number): Promise<Blob> {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = reject;
-        image.src = src;
-    });
-
-    const rad = (degrees * Math.PI) / 180;
-    const swap = Math.abs(degrees) % 180 === 90;
-    const canvas = document.createElement("canvas");
-    canvas.width = swap ? img.naturalHeight : img.naturalWidth;
-    canvas.height = swap ? img.naturalWidth : img.naturalHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas is empty");
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate(rad);
-    ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
-
-    return new Promise((resolve, reject) => {
-        canvas.toBlob((blob) => {
-            if (!blob) {
-                reject(new Error("Canvas is empty"));
-                return;
-            }
-            resolve(blob);
-        }, "image/jpeg", 0.95);
-    });
 }
 
 export function ImageCropper({ imageSrc, open, onClose, onCropComplete }: ImageCropperProps) {
@@ -80,13 +47,12 @@ export function ImageCropper({ imageSrc, open, onClose, onCropComplete }: ImageC
         if (isRotating) return;
         setIsRotating(true);
         try {
-            const blob = await rotateImageBy(rotatedSrc, degrees);
-            const url = URL.createObjectURL(blob);
+            const dataUrl = await rotateImageDataUrl(rotatedSrc, degrees);
             if (rotatedUrlRef.current) {
                 URL.revokeObjectURL(rotatedUrlRef.current);
             }
-            rotatedUrlRef.current = url;
-            setRotatedSrc(url);
+            rotatedUrlRef.current = dataUrl;
+            setRotatedSrc(dataUrl);
             // 转正后重置选框，避免旧坐标落在旋转后的图外
             setCrop(undefined);
             setCompletedCrop(undefined);
