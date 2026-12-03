@@ -51,6 +51,7 @@ export interface ErrorItem {
     subjectId?: string | null;
     subject?: Notebook | null;
     originalImageUrl: string;
+    originalImages?: string[];
     ocrText?: string | null;
     questionText?: string | null;
     answerText?: string | null;
@@ -76,6 +77,7 @@ export interface ErrorItem {
 // For creation/updates
 export interface CreateErrorItemRequest extends ParsedQuestion {
     originalImageUrl: string;
+    originalImages?: string[];
     subjectId?: string;
     gradeSemester?: string;
     paperLevel?: string;

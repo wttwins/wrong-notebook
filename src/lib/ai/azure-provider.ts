@@ -1,5 +1,5 @@
 import { AzureOpenAI } from "openai";
-import { AIService, ParsedQuestion, DifficultyLevel, ReanswerQuestionResult, GeogebraAnalysisResult } from "./types";
+import { AIService, ParsedQuestion, DifficultyLevel, ReanswerQuestionResult, GeogebraAnalysisResult, AnalyzeImageInput } from "./types";
 import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateReanswerPrompt, generateGeogebraPrompt } from './prompts';
 import { getAppConfig } from '../config';
 import { safeParseParsedQuestion } from './schema';
@@ -147,6 +147,16 @@ export class AzureOpenAIProvider implements AIService {
         subject?: string | null,
         gradeSemester?: string | null
     ): Promise<ParsedQuestion> {
+        return this.analyzeImages([{ base64: imageBase64, mimeType }], language, grade, subject, gradeSemester);
+    }
+
+    async analyzeImages(
+        images: AnalyzeImageInput[],
+        language: 'zh' | 'en' = 'zh',
+        grade?: 7 | 8 | 9 | 10 | 11 | 12 | null,
+        subject?: string | null,
+        gradeSemester?: string | null
+    ): Promise<ParsedQuestion> {
         const config = getAppConfig();
 
         // 从数据库获取各学科标签（参考 openai-provider.ts）
@@ -159,6 +169,7 @@ export class AzureOpenAIProvider implements AIService {
 
         const systemPrompt = generateAnalyzePrompt(language, grade, subject, {
             customTemplate: config.prompts?.analyze,
+            imageCount: images.length,
             prefetchedMathTags,
             prefetchedPhysicsTags,
             prefetchedChemistryTags,
@@ -166,11 +177,18 @@ export class AzureOpenAIProvider implements AIService {
             prefetchedEnglishTags,
         }, gradeSemester);
 
+        // 多图按顺序追加为多个 image_url part
+        const imageParts = images.map(img => ({
+            type: "image_url" as const,
+            image_url: { url: `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}` },
+        }));
+        const totalImageSize = images.reduce((sum, img) => sum + img.base64.length, 0);
+
         logger.box('🔍 AI Image Analysis Request', {
             provider: 'Azure OpenAI',
             endpoint: this.endpoint,
-            imageSize: `${imageBase64.length} bytes`,
-            mimeType,
+            imageCount: images.length,
+            imageSize: `${totalImageSize} bytes`,
             model: this.model,
             deployment: this.deployment,
             language,
@@ -188,14 +206,7 @@ export class AzureOpenAIProvider implements AIService {
                     },
                     {
                         role: "user",
-                        content: [
-                            {
-                                type: "image_url",
-                                image_url: {
-                                    url: `data:${mimeType};base64,${imageBase64}`,
-                                },
-                            },
-                        ],
+                        content: imageParts,
                     },
                 ],
                 max_tokens: 8192,
@@ -300,10 +311,14 @@ Knowledge Points: ${knowledgePoints.join(", ")}
         questionText: string,
         language: 'zh' | 'en' = 'zh',
         subject?: string | null,
-        imageBase64?: string,
+        images?: AnalyzeImageInput[],
         gradeSemester?: string | null
     ): Promise<ReanswerQuestionResult> {
-        const prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);
+        let prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);
+        if (images && images.length > 1) {
+            const { generateMultiImageInstruction } = await import('./prompts');
+            prompt += '\n\n' + generateMultiImageInstruction(images.length);
+        }
 
         logger.box('🔄 Reanswer Question Request', {
             provider: 'Azure OpenAI',
@@ -312,23 +327,25 @@ Knowledge Points: ${knowledgePoints.join(", ")}
             deployment: this.deployment,
             questionLength: questionText.length,
             subject: subject || 'auto',
-            hasImage: !!imageBase64
+            imageCount: images?.length || 0
         });
         logger.debug({ prompt }, 'Full prompt');
 
         try {
-            // 根据是否有图片构建不同的消息内容
+            // 根据是否有图片构建不同的消息内容（多张图按顺序追加）
             let userContent: AzureUserContent = "请根据上述题目提供答案和解析。";
-            if (imageBase64) {
-                // 如果有图片，构建多模态消息
-                const imageUrl = imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}`;
-                logger.debug({ imageLength: imageUrl.length }, 'Image added to request');
+            if (images && images.length > 0) {
+                const imageParts = images.map(img => {
+                    const url = img.base64.startsWith('data:') ? img.base64 : `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}`;
+                    return { type: "image_url" as const, image_url: { url } };
+                });
+                logger.debug({ imageCount: images.length }, 'Images added to request');
                 userContent = [
                     { type: "text", text: "请结合图片和题目描述提供答案和解析。" },
-                    { type: "image_url", image_url: { url: imageUrl } }
+                    ...imageParts
                 ];
             } else {
-                logger.debug({ imageBase64Type: typeof imageBase64, hasValue: !!imageBase64 }, 'No image data');
+                logger.debug({ hasImages: !!images?.length }, 'No image data');
             }
 
             const response = await this.client.chat.completions.create({

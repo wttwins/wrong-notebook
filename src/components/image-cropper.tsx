@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import ReactCrop, { Crop, PixelCrop, centerCrop, makeAspectCrop } from "react-image-crop";
+import ReactCrop, { Crop, PixelCrop, centerCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { RotateCcw, RotateCw } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { rotateImageDataUrl } from "@/lib/image-utils";
 
 interface ImageCropperProps {
     imageSrc: string;
@@ -14,32 +16,52 @@ interface ImageCropperProps {
     onCropComplete: (croppedImageBlob: Blob) => void;
 }
 
-// Helper to center the crop initially
-function centerAspectCrop(
-    mediaWidth: number,
-    mediaHeight: number,
-    aspect: number,
-) {
-    return centerCrop(
-        makeAspectCrop(
-            {
-                unit: '%',
-                width: 90,
-            },
-            aspect,
-            mediaWidth,
-            mediaHeight,
-        ),
-        mediaWidth,
-        mediaHeight,
-    )
-}
-
 export function ImageCropper({ imageSrc, open, onClose, onCropComplete }: ImageCropperProps) {
-    const { t, language } = useLanguage();
+    const { t } = useLanguage();
     const [crop, setCrop] = useState<Crop>();
     const [completedCrop, setCompletedCrop] = useState<PixelCrop>();
     const imgRef = useRef<HTMLImageElement>(null);
+    // 本地旋转后的图片源（初始与 props 一致；每次旋转重编码并替换）
+    const [rotatedSrc, setRotatedSrc] = useState(imageSrc);
+    const [isRotating, setIsRotating] = useState(false);
+    const rotatedUrlRef = useRef<string | null>(null);
+
+    // 每次打开新的图片时重置旋转状态
+    useEffect(() => {
+        setRotatedSrc(imageSrc);
+        if (rotatedUrlRef.current) {
+            URL.revokeObjectURL(rotatedUrlRef.current);
+            rotatedUrlRef.current = null;
+        }
+    }, [imageSrc]);
+
+    // 关闭时清理旋转产生的临时 URL
+    useEffect(() => {
+        if (!open && rotatedUrlRef.current) {
+            URL.revokeObjectURL(rotatedUrlRef.current);
+            rotatedUrlRef.current = null;
+        }
+    }, [open]);
+
+    const handleRotate = async (degrees: number) => {
+        if (isRotating) return;
+        setIsRotating(true);
+        try {
+            const dataUrl = await rotateImageDataUrl(rotatedSrc, degrees);
+            if (rotatedUrlRef.current) {
+                URL.revokeObjectURL(rotatedUrlRef.current);
+            }
+            rotatedUrlRef.current = dataUrl;
+            setRotatedSrc(dataUrl);
+            // 转正后重置选框，避免旧坐标落在旋转后的图外
+            setCrop(undefined);
+            setCompletedCrop(undefined);
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setIsRotating(false);
+        }
+    };
 
     function onImageLoad(e: React.SyntheticEvent<HTMLImageElement>) {
         const { width, height } = e.currentTarget;
@@ -108,16 +130,10 @@ export function ImageCropper({ imageSrc, open, onClose, onCropComplete }: ImageC
                 console.error(e);
             }
         } else {
-            // If no crop, just return original? Or force crop?
-            // Let's assume user wants to crop. If they didn't touch it, use current crop state?
-            // If crop is undefined, maybe they want whole image?
-            // For now, let's require a crop or just use the whole image if nothing selected?
-            // Actually, better to just close if they cancel.
-            // If they click confirm but no crop is set (unlikely with initial state), do nothing or alert.
-            if (!completedCrop && imageSrc) {
-                // Fallback: fetch original and return as blob
+            // 未拖动选框时输出旋转后的整图（保持原有"原图兜底"语义）
+            if (imageSrc) {
                 try {
-                    const res = await fetch(imageSrc);
+                    const res = await fetch(rotatedSrc);
                     const blob = await res.blob();
                     onCropComplete(blob);
                 } catch (e) {
@@ -144,7 +160,7 @@ export function ImageCropper({ imageSrc, open, onClose, onCropComplete }: ImageC
                         <img
                             ref={imgRef}
                             alt="Crop me"
-                            src={imageSrc}
+                            src={rotatedSrc}
                             onLoad={onImageLoad}
                             style={{ maxHeight: '70vh', maxWidth: '100%', objectFit: 'contain' }}
                         />
@@ -157,6 +173,27 @@ export function ImageCropper({ imageSrc, open, onClose, onCropComplete }: ImageC
                             {t.common.cropper?.hint || "💡 Drag to adjust crop area"}
                         </p>
                         <div className="flex gap-2">
+                            {/* 旋转按钮：拍摄方向不正时校正（90° 步进） */}
+                            <Button
+                                variant="outline"
+                                size="icon"
+                                title={t.common.cropper?.rotateLeft || "Rotate left 90°"}
+                                aria-label={t.common.cropper?.rotateLeft || "Rotate left 90°"}
+                                onClick={() => handleRotate(-90)}
+                                disabled={isRotating}
+                            >
+                                <RotateCcw className="h-4 w-4" />
+                            </Button>
+                            <Button
+                                variant="outline"
+                                size="icon"
+                                title={t.common.cropper?.rotateRight || "Rotate right 90°"}
+                                aria-label={t.common.cropper?.rotateRight || "Rotate right 90°"}
+                                onClick={() => handleRotate(90)}
+                                disabled={isRotating}
+                            >
+                                <RotateCw className="h-4 w-4" />
+                            </Button>
                             <Button variant="outline" onClick={onClose}>
                                 {t.common.cancel || "Cancel"}
                             </Button>

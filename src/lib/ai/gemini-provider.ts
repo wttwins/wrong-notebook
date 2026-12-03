@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult } from "./types";
+import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult, AnalyzeImageInput } from "./types";
 import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraPrompt } from './prompts';
 import { safeParseParsedQuestion } from './schema';
 import { getAppConfig } from '../config';
@@ -159,6 +159,10 @@ export class GeminiProvider implements AIService {
     }
 
     async analyzeImage(imageBase64: string, mimeType: string = "image/jpeg", language: 'zh' | 'en' = 'zh', grade?: 7 | 8 | 9 | 10 | 11 | 12 | null, subject?: string | null, gradeSemester?: string | null): Promise<ParsedQuestion> {
+        return this.analyzeImages([{ base64: imageBase64, mimeType }], language, grade, subject, gradeSemester);
+    }
+
+    async analyzeImages(images: AnalyzeImageInput[], language: 'zh' | 'en' = 'zh', grade?: 7 | 8 | 9 | 10 | 11 | 12 | null, subject?: string | null, gradeSemester?: string | null): Promise<ParsedQuestion> {
         const config = getAppConfig();
 
         // 从数据库获取各学科标签
@@ -170,6 +174,7 @@ export class GeminiProvider implements AIService {
 
         const prompt = generateAnalyzePrompt(language, grade, subject, {
             customTemplate: config.prompts?.analyze,
+            imageCount: images.length,
             prefetchedMathTags,
             prefetchedPhysicsTags,
             prefetchedChemistryTags,
@@ -177,11 +182,20 @@ export class GeminiProvider implements AIService {
             prefetchedEnglishTags,
         }, gradeSemester);
 
+        // 多图按顺序追加为多个 inlineData part
+        const imageParts = images.map(img => ({
+            inlineData: {
+                data: img.base64,
+                mimeType: img.mimeType || 'image/jpeg'
+            }
+        }));
+        const totalImageSize = images.reduce((sum, img) => sum + img.base64.length, 0);
+
         logger.box('🔍 AI Image Analysis Request', {
             provider: 'Gemini',
             endpoint: `${this.baseUrl}/v1beta/models/${this.modelName}:generateContent`,
-            imageSize: `${imageBase64.length} bytes`,
-            mimeType,
+            imageCount: images.length,
+            imageSize: `${totalImageSize} bytes`,
             model: this.modelName,
             language,
             grade: grade || 'all'
@@ -196,12 +210,12 @@ export class GeminiProvider implements AIService {
                     {
                         text: prompt
                     },
-                    {
+                    ...images.map(img => ({
                         inlineData: {
-                            data: `[...${imageBase64.length} bytes base64 data...]`,
-                            mimeType: mimeType
+                            data: `[...${img.base64.length} bytes base64 data...]`,
+                            mimeType: img.mimeType || 'image/jpeg'
                         }
-                    }
+                    }))
                 ]
             };
 
@@ -213,12 +227,7 @@ export class GeminiProvider implements AIService {
                     {
                         text: prompt
                     },
-                    {
-                        inlineData: {
-                            data: imageBase64,
-                            mimeType: mimeType
-                        }
-                    }
+                    ...imageParts
                 ]
             }));
 
@@ -290,28 +299,34 @@ export class GeminiProvider implements AIService {
         }
     }
 
-    async reanswerQuestion(questionText: string, language: 'zh' | 'en' = 'zh', subject?: string | null, imageBase64?: string, gradeSemester?: string | null): Promise<ReanswerQuestionResult> {
-        const { generateReanswerPrompt } = await import('./prompts');
-        const prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);
+    async reanswerQuestion(questionText: string, language: 'zh' | 'en' = 'zh', subject?: string | null, images?: AnalyzeImageInput[], gradeSemester?: string | null): Promise<ReanswerQuestionResult> {
+        const { generateReanswerPrompt, generateMultiImageInstruction } = await import('./prompts');
+        let prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);
+        if (images && images.length > 1) {
+            prompt += '\n\n' + generateMultiImageInstruction(images.length);
+        }
 
         logger.info({
             provider: 'Gemini',
             endpoint: `${this.baseUrl}/v1beta/models/${this.modelName}:generateContent`,
             questionLength: questionText.length,
             subject: subject || 'auto',
-            hasImage: !!imageBase64
+            imageCount: images?.length || 0
         }, 'Reanswer Question Request');
         logger.debug({ prompt }, 'Full prompt');
 
         try {
-            // 根据是否有图片构建不同的请求内容
+            // 根据是否有图片构建不同的请求内容（多张图按顺序追加 inlineData part）
             let contents: GeminiContent;
-            if (imageBase64) {
-                // 移除 data:image/xxx;base64, 前缀（如果存在）
-                const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+            if (images && images.length > 0) {
+                const imageParts = images.map(img => {
+                    // 移除 data:image/xxx;base64, 前缀（如果存在）
+                    const base64Data = img.base64.replace(/^data:image\/\w+;base64,/, '');
+                    return { inlineData: { mimeType: img.mimeType || 'image/jpeg', data: base64Data } };
+                });
                 contents = [
                     { text: prompt },
-                    { inlineData: { mimeType: 'image/jpeg', data: base64Data } }
+                    ...imageParts
                 ];
             } else {
                 contents = prompt;

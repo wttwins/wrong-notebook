@@ -3,9 +3,8 @@
 import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { UploadZone } from "@/components/upload-zone";
+import { MultiPhotoUploader } from "@/components/multi-photo-uploader";
 import { CorrectionEditor } from "@/components/correction-editor";
-import { ImageCropper } from "@/components/image-cropper";
 import { ParsedQuestion } from "@/lib/ai";
 import { apiClient } from "@/lib/api-client";
 import { AnalyzeResponse, Notebook, RuntimeConfig } from "@/types/api";
@@ -26,6 +25,8 @@ export default function AddErrorPage() {
     const [progress, setProgress] = useState(0);
     const [parsedData, setParsedData] = useState<ParsedQuestion | null>(null);
     const [currentImage, setCurrentImage] = useState<string | null>(null);
+    // 多图录入：全部原图（按选择顺序，currentImage 恒为其第一张）
+    const [currentImages, setCurrentImages] = useState<string[]>([]);
     const { t, language } = useLanguage();
     const [notebook, setNotebook] = useState<Notebook | null>(null);
     const [config, setConfig] = useState<RuntimeConfig | null>(null);
@@ -33,22 +34,9 @@ export default function AddErrorPage() {
     // Input mode: "image" for photo upload, "text" for manual text input
     const [inputMode, setInputMode] = useState<"image" | "text">("image");
 
-    // Cropper state
-    const [croppingImage, setCroppingImage] = useState<string | null>(null);
-    const [isCropperOpen, setIsCropperOpen] = useState(false);
-
     // Timeout Config
     const aiTimeout = config?.timeouts?.analyze || 180000;
     const safetyTimeout = aiTimeout + 10000;
-
-    // Cleanup Blob URL to prevent memory leak
-    useEffect(() => {
-        return () => {
-            if (croppingImage) {
-                URL.revokeObjectURL(croppingImage);
-            }
-        };
-    }, [croppingImage]);
 
     useEffect(() => {
         // Fetch notebook info
@@ -97,21 +85,10 @@ export default function AddErrorPage() {
         };
     }, [analysisStep, safetyTimeout]);
 
-    const onImageSelect = (file: File) => {
-        const imageUrl = URL.createObjectURL(file);
-        setCroppingImage(imageUrl);
-        setIsCropperOpen(true);
-    };
-
-    const handleCropComplete = async (croppedBlob: Blob) => {
-        setIsCropperOpen(false);
-        const file = new File([croppedBlob], "cropped-image.jpg", { type: "image/jpeg" });
-        handleAnalyze(file);
-    };
-
-    const handleAnalyze = async (file: File) => {
+    const handleAnalyzeFiles = async (files: File[]) => {
         const startTime = Date.now();
         frontendLogger.info('[AddAnalyze]', 'Starting analysis flow', {
+            imageCount: files.length,
             timeoutSettings: {
                 apiTimeout: aiTimeout,
                 safetyTimeout
@@ -119,19 +96,25 @@ export default function AddErrorPage() {
         });
 
         try {
-            frontendLogger.info('[AddAnalyze]', 'Step 1/5: Compressing image');
+            frontendLogger.info('[AddAnalyze]', 'Step 1/5: Compressing images');
             setAnalysisStep('compressing');
-            const base64Image = await processImageFile(file);
-            setCurrentImage(base64Image);
-            frontendLogger.info('[AddAnalyze]', 'Image compressed successfully', {
-                size: base64Image.length
+            const base64Images: string[] = [];
+            for (const file of files) {
+                const base64Image = await processImageFile(file);
+                base64Images.push(base64Image);
+            }
+            setCurrentImage(base64Images[0]);
+            setCurrentImages(base64Images);
+            frontendLogger.info('[AddAnalyze]', 'Images compressed successfully', {
+                imageCount: base64Images.length,
+                sizes: base64Images.map(s => s.length)
             });
 
             frontendLogger.info('[AddAnalyze]', 'Step 2/5: Calling API endpoint /api/analyze');
             setAnalysisStep('analyzing');
             const apiStartTime = Date.now();
             const data = await apiClient.post<AnalyzeResponse>("/api/analyze", {
-                imageBase64: base64Image,
+                imagesBase64: base64Images,
                 language: language,
                 subjectId: notebookId
             }, { timeout: aiTimeout }); // Use configured timeout
@@ -273,6 +256,7 @@ export default function AddErrorPage() {
             };
 
             setCurrentImage(null);
+            setCurrentImages([]);
             setParsedData(parsed);
             setStep("review");
 
@@ -310,6 +294,7 @@ export default function AddErrorPage() {
             const result = await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
                 ...finalData,
                 originalImageUrl: currentImage || "",
+                originalImages: currentImages.length > 0 ? currentImages : (currentImage ? [currentImage] : []),
                 subjectId: notebookId,
             });
 
@@ -393,7 +378,10 @@ export default function AddErrorPage() {
                         </div>
 
                         {inputMode === "image" ? (
-                            <UploadZone onImageSelect={onImageSelect} isAnalyzing={analysisStep !== 'idle'} />
+                            <MultiPhotoUploader
+                                isAnalyzing={analysisStep !== 'idle'}
+                                onAllCropped={handleAnalyzeFiles}
+                            />
                         ) : (
                             <TextInputZone
                                 onSubmit={handleTextSubmit}
@@ -408,6 +396,7 @@ export default function AddErrorPage() {
                     <CorrectionEditor
                         initialData={parsedData}
                         imagePreview={currentImage}
+                        imagePreviews={currentImages.length > 0 ? currentImages : undefined}
                         onSave={handleSave}
                         onCancel={() => setStep("upload")}
                         initialSubjectId={notebookId}
@@ -415,13 +404,6 @@ export default function AddErrorPage() {
                     />
                 )}
             </div>
-
-            <ImageCropper
-                imageSrc={croppingImage || ""}
-                open={isCropperOpen}
-                onClose={() => setIsCropperOpen(false)}
-                onCropComplete={handleCropComplete}
-            />
         </main>
     );
 }

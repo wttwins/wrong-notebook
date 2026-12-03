@@ -22,6 +22,8 @@ export const translations = {
             cropper: {
                 title: "Crop Image",
                 hint: "💡 Drag to adjust crop area",
+                rotateLeft: "Rotate left 90°",
+                rotateRight: "Rotate right 90°",
             },
             progress: {
                 compressing: "Compressing image...",
@@ -97,6 +99,10 @@ export const translations = {
             screenshotPermissionDenied: "Screenshot permission denied",
             screenshotComplete: "Screenshot captured! Returning to upload page...",
             tapToSelect: "Tap here to choose or take a photo",
+            cropProgress: "Cropping photo {n} / {m}",
+            removePhoto: "Remove this photo",
+            startAnalyze: "Analyze {n} photos",
+            multiPhotoHint: "You can select multiple photos of one question (in order) — e.g. a long question split across shots",
         },
         editor: {
             title: "Review & Correct",
@@ -222,6 +228,10 @@ export const translations = {
             delete: "Delete",
             clickToView: "Click to view full image",
             clickToEnlarge: "Click to enlarge",
+            saveImageOrientation: "Save image orientation",
+            imageOrientationSaved: "✅ Image orientation saved!",
+            imageOrientationSaveFailed: "Failed to save image orientation",
+            rotateImageHint: "Rotate photos with the corner buttons, then click \"Save image orientation\" to persist",
             questionInfo: "Question Info",
             mistakeAnalysis: "Mistake Analysis",
             noMistakeAnalysis: "No mistake analysis yet.",
@@ -732,6 +742,8 @@ export const translations = {
             cropper: {
                 title: "裁剪图片",
                 hint: "💡 拖动选框调整裁剪区域",
+                rotateLeft: "左转 90°",
+                rotateRight: "右转 90°",
             },
             progress: {
                 compressing: "正在压缩图片...",
@@ -807,6 +819,10 @@ export const translations = {
             screenshotPermissionDenied: "截图权限被拒绝",
             screenshotComplete: "截图完成！正在返回上传页面...",
             tapToSelect: "点此选择图片或拍照",
+            cropProgress: "正在裁剪第 {n} / {m} 张",
+            removePhoto: "移除这张照片",
+            startAnalyze: "开始分析（{n} 张）",
+            multiPhotoHint: "一道题拍不下可一次选择多张照片（按顺序），AI 会合并为完整题目",
         },
         editor: {
             title: "校对与保存",
@@ -932,6 +948,10 @@ export const translations = {
             delete: "删除",
             clickToView: "点击查看大图",
             clickToEnlarge: "点击图片查看大图",
+            saveImageOrientation: "保存图片方向",
+            imageOrientationSaved: "✅ 图片方向已保存！",
+            imageOrientationSaveFailed: "图片方向保存失败",
+            rotateImageHint: "点击图片角落的按钮旋转方向，修改后点击\"保存图片方向\"入库",
             questionInfo: "试题信息",
             mistakeAnalysis: "错因分析",
             noMistakeAnalysis: "暂无错因分析",

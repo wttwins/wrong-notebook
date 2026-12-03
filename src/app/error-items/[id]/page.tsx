@@ -5,11 +5,13 @@ import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, CheckCircle, XCircle, RefreshCw, Trash2, Edit, Save, X, Box, Loader2, Eye, EyeOff, ImageIcon } from "lucide-react";
+import { ArrowLeft, CheckCircle, XCircle, RefreshCw, Trash2, Edit, Save, X, Box, Loader2, Eye, EyeOff, ImageIcon, RotateCcw, RotateCw } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
+import { getOriginalImages } from "@/lib/error-item-images";
+import { rotateImageDataUrl } from "@/lib/image-utils";
 import { TagInput } from "@/components/tag-input";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -37,6 +39,7 @@ interface ErrorItemDetail {
     tags: KnowledgeTag[]; // 新的标签关联
     masteryLevel: number;
     originalImageUrl: string;
+    originalImages?: string | null;
     referenceImageUrl?: string | null;
     wrongAnswerImageUrl?: string | null;
     userNotes: string | null;
@@ -55,6 +58,10 @@ export default function ErrorDetailPage() {
     const router = useRouter();
     const { t, language } = useLanguage();
     const [item, setItem] = useState<ErrorItemDetail | null>(null);
+    // 原图列表（可编辑）：新数据多图按顺序，旧数据回退单图；旋转后与 item 比对出现保存按钮
+    const [displayImages, setDisplayImages] = useState<string[]>([]);
+    const [isRotatingImage, setIsRotatingImage] = useState(false);
+    const [isSavingImages, setIsSavingImages] = useState(false);
     const [loading, setLoading] = useState(true);
     const [isEditingNotes, setIsEditingNotes] = useState(false);
     const [notesInput, setNotesInput] = useState("");
@@ -95,6 +102,7 @@ export default function ErrorDetailPage() {
         try {
             const data = await apiClient.get<ErrorItemDetail>(`/api/error-items/${id}`);
             setItem(data);
+            setDisplayImages(getOriginalImages(data));
         } catch (error) {
             console.error(error);
             alert(t.common?.messages?.loadFailed || 'Failed to load item');
@@ -103,6 +111,38 @@ export default function ErrorDetailPage() {
             setLoading(false);
         }
     };
+
+    // 旋转详情页中的某一张原图（90° 步进，仅本地生效，需点保存才入库）
+    const handleRotateImage = async (index: number, degrees: number) => {
+        if (isRotatingImage) return;
+        setIsRotatingImage(true);
+        try {
+            const rotated = await rotateImageDataUrl(displayImages[index], degrees);
+            setDisplayImages(prev => prev.map((img, i) => (i === index ? rotated : img)));
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setIsRotatingImage(false);
+        }
+    };
+
+    // 保存全部原图方向到服务端（originalImages 覆盖写，originalImageUrl 同步为第一张）
+    const handleSaveImages = async () => {
+        if (!item || isSavingImages) return;
+        setIsSavingImages(true);
+        try {
+            await apiClient.put(`/api/error-items/${item.id}`, { originalImages: displayImages });
+            await fetchItem(item.id);
+            alert(t.detail?.imageOrientationSaved || '✅ Image orientation saved!');
+        } catch (error) {
+            console.error(error);
+            alert(t.detail?.imageOrientationSaveFailed || 'Failed to save image orientation');
+        } finally {
+            setIsSavingImages(false);
+        }
+    };
+
+    const imagesDirty = item ? displayImages.join('|') !== getOriginalImages(item).join('|') : false;
 
     const handleAnalyzeGeogebra = async () => {
         if (!item) return;
@@ -529,10 +569,37 @@ export default function ErrorDetailPage() {
 
                         {item.originalImageUrl && (
                             <div className="pt-3">
-                                <Button variant="outline" size="sm" onClick={() => setShowQuestionImage(!showQuestionImage)} className="flex items-center gap-2">
-                                    {showQuestionImage ? <><EyeOff className="h-4 w-4 md:h-6 md:w-6" />隐藏原题图片</> : <><ImageIcon className="h-4 w-4 md:h-6 md:w-6" />查看原题图片</>}
-                                </Button>
-                                {showQuestionImage && <div className="mt-4"><img src={item.originalImageUrl} alt={t.detail.originalProblem || "Original Problem"} className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}
+                                <div className="flex items-center gap-2">
+                                    <Button variant="outline" size="sm" onClick={() => setShowQuestionImage(!showQuestionImage)} className="flex items-center gap-2">
+                                        {showQuestionImage ? <><EyeOff className="h-4 w-4 md:h-6 md:w-6" />隐藏原题图片</> : <><ImageIcon className="h-4 w-4 md:h-6 md:w-6" />查看原题图片</>}
+                                    </Button>
+                                    {imagesDirty && (
+                                        <Button variant="default" size="sm" onClick={handleSaveImages} disabled={isSavingImages || isRotatingImage} className="flex items-center gap-2">
+                                            <Save className="h-4 w-4" />{isSavingImages ? (t.common?.pleaseWait || "Saving...") : (t.detail?.saveImageOrientation || "保存图片方向")}
+                                        </Button>
+                                    )}
+                                </div>
+                                {showQuestionImage && (
+                                    <div className="mt-4 space-y-4">
+                                        {displayImages.map((img, idx) => (
+                                            <div key={idx} className="relative">
+                                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                <img src={img} alt={`${t.detail.originalProblem || "Original Problem"} ${idx + 1}`} className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} />
+                                                {displayImages.length > 1 && <p className="text-xs text-muted-foreground mt-1 text-center">{idx + 1} / {displayImages.length}</p>}
+                                                {/* 旋转按钮：悬浮在图片右上角（90° 步进，本地生效） */}
+                                                <div className="absolute top-2 right-2 flex gap-1">
+                                                    <Button variant="secondary" size="icon" className="h-8 w-8 bg-black/60 hover:bg-black/80 text-white border-0" title={t.common?.cropper?.rotateLeft || "Rotate left 90°"} aria-label={t.common?.cropper?.rotateLeft || "Rotate left 90°"} disabled={isRotatingImage || isSavingImages} onClick={() => handleRotateImage(idx, -90)}>
+                                                        <RotateCcw className="h-4 w-4" />
+                                                    </Button>
+                                                    <Button variant="secondary" size="icon" className="h-8 w-8 bg-black/60 hover:bg-black/80 text-white border-0" title={t.common?.cropper?.rotateRight || "Rotate right 90°"} aria-label={t.common?.cropper?.rotateRight || "Rotate right 90°"} disabled={isRotatingImage || isSavingImages} onClick={() => handleRotateImage(idx, 90)}>
+                                                        <RotateCw className="h-4 w-4" />
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                        <p className="text-xs text-muted-foreground text-center">{t.detail?.rotateImageHint || "点击旋转按钮调整方向，修改后点击「保存图片方向」入库"}</p>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </CardContent>
@@ -591,19 +658,25 @@ export default function ErrorDetailPage() {
                         className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
                         onClick={() => setIsImageViewerOpen(false)}
                     >
-                        <div className="relative max-w-7xl max-h-full">
+                        <div className="relative max-w-7xl max-h-full overflow-y-auto">
                             <button
                                 className="absolute -top-12 right-0 text-white hover:text-gray-300 text-lg font-semibold bg-black/50 px-4 py-2 rounded"
                                 onClick={() => setIsImageViewerOpen(false)}
                             >
                                 {t.detail?.close || '✕ Close'}
                             </button>
-                            <img
-                                src={item.originalImageUrl}
-                                alt="Full size"
-                                className="max-w-full max-h-[90vh] object-contain rounded-lg"
-                                onClick={(e) => e.stopPropagation()}
-                            />
+                            <div className="space-y-4">
+                                {displayImages.map((img, idx) => (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                        key={idx}
+                                        src={img}
+                                        alt={displayImages.length > 1 ? `Full size ${idx + 1}/${displayImages.length}` : 'Full size'}
+                                        className="max-w-full max-h-[90vh] object-contain rounded-lg"
+                                        onClick={(e) => e.stopPropagation()}
+                                    />
+                                ))}
+                            </div>
                             <p className="text-center text-white/70 text-sm mt-4">
                                 {t.detail?.clickOutside || 'Click outside to close'}
                             </p>

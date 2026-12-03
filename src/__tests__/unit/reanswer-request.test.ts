@@ -22,4 +22,19 @@ describe('reanswer request body', () => {
 
         expect(requestBody).not.toHaveProperty('imageBase64');
     });
+
+    it('多图时应走 imagesBase64 且按顺序携带全部原图', () => {
+        const requestBody = buildReanswerRequestBody({
+            questionText: '校正后的题目',
+            language: 'zh',
+            subject: '数学',
+            imagePreviews: ['data:image/jpeg;base64,first', 'data:image/jpeg;base64,second'],
+        });
+
+        expect(requestBody.imagesBase64).toEqual([
+            'data:image/jpeg;base64,first',
+            'data:image/jpeg;base64,second',
+        ]);
+        expect(requestBody).not.toHaveProperty('imageBase64');
+    });
 });

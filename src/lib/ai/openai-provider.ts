@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult } from "./types";
+import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult, AnalyzeImageInput } from "./types";
 import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraPrompt } from './prompts';
 import { getAppConfig } from '../config';
 import { safeParseParsedQuestion } from './schema';
@@ -215,6 +215,10 @@ export class OpenAIProvider implements AIService {
     }
 
     async analyzeImage(imageBase64: string, mimeType: string = "image/jpeg", language: 'zh' | 'en' = 'zh', grade?: 7 | 8 | 9 | 10 | 11 | 12 | null, subject?: string | null, gradeSemester?: string | null): Promise<ParsedQuestion> {
+        return this.analyzeImages([{ base64: imageBase64, mimeType }], language, grade, subject, gradeSemester);
+    }
+
+    async analyzeImages(images: AnalyzeImageInput[], language: 'zh' | 'en' = 'zh', grade?: 7 | 8 | 9 | 10 | 11 | 12 | null, subject?: string | null, gradeSemester?: string | null): Promise<ParsedQuestion> {
         const config = getAppConfig();
 
         // 从数据库获取各学科标签
@@ -227,6 +231,7 @@ export class OpenAIProvider implements AIService {
 
         const systemPrompt = generateAnalyzePrompt(language, grade, subject, {
             customTemplate: config.prompts?.analyze,
+            imageCount: images.length,
             prefetchedMathTags,
             prefetchedPhysicsTags,
             prefetchedChemistryTags,
@@ -234,11 +239,18 @@ export class OpenAIProvider implements AIService {
             prefetchedEnglishTags,
         }, gradeSemester);
 
+        // 多图按顺序追加为多个 image_url part
+        const imageParts = images.map(img => ({
+            type: "image_url" as const,
+            image_url: { url: `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}` },
+        }));
+        const totalImageSize = images.reduce((sum, img) => sum + img.base64.length, 0);
+
         logger.box('🔍 AI Image Analysis Request', {
             provider: 'OpenAI',
             endpoint: `${this.baseURL}/chat/completions`,
-            imageSize: `${imageBase64.length} bytes`,
-            mimeType,
+            imageCount: images.length,
+            imageSize: `${totalImageSize} bytes`,
             model: this.model,
             language,
             grade: grade || 'all'
@@ -256,14 +268,12 @@ export class OpenAIProvider implements AIService {
                     },
                     {
                         role: "user",
-                        content: [
-                            {
-                                type: "image_url",
-                                image_url: {
-                                    url: `data:${mimeType};base64,[...${imageBase64.length} bytes base64 data...]`,
-                                },
+                        content: images.map(img => ({
+                            type: "image_url",
+                            image_url: {
+                                url: `data:${img.mimeType || 'image/jpeg'};base64,[...${img.base64.length} bytes base64 data...]`,
                             },
-                        ],
+                        })),
                     },
                 ],
                 max_tokens: 32768,
@@ -277,17 +287,7 @@ export class OpenAIProvider implements AIService {
                 // LongCat 使用不同的多模态格式，绕过 SDK 直接请求
                 const messages = this.adaptMessagesForLongCat([
                     { role: "system", content: systemPrompt },
-                    {
-                        role: "user",
-                        content: [
-                            {
-                                type: "image_url",
-                                image_url: {
-                                    url: `data:${mimeType};base64,${imageBase64}`,
-                                },
-                            },
-                        ],
-                    },
+                    { role: "user", content: imageParts },
                 ]);
 
                 const res = await fetch(`${this.baseURL}/chat/completions`, {
@@ -322,14 +322,7 @@ export class OpenAIProvider implements AIService {
                             },
                             {
                                 role: "user",
-                                content: [
-                                    {
-                                        type: "image_url",
-                                        image_url: {
-                                            url: `data:${mimeType};base64,${imageBase64}`,
-                                        },
-                                    },
-                                ],
+                                content: imageParts,
                             },
                         ],
                         // response_format: { type: "json_object" }, // Removing to improve compatibility with 3rd party providers
@@ -420,9 +413,12 @@ export class OpenAIProvider implements AIService {
         }
     }
 
-    async reanswerQuestion(questionText: string, language: 'zh' | 'en' = 'zh', subject?: string | null, imageBase64?: string, gradeSemester?: string | null): Promise<ReanswerQuestionResult> {
-        const { generateReanswerPrompt } = await import('./prompts');
-        const prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);
+    async reanswerQuestion(questionText: string, language: 'zh' | 'en' = 'zh', subject?: string | null, images?: AnalyzeImageInput[], gradeSemester?: string | null): Promise<ReanswerQuestionResult> {
+        const { generateReanswerPrompt, generateMultiImageInstruction } = await import('./prompts');
+        let prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);
+        if (images && images.length > 1) {
+            prompt += '\n\n' + generateMultiImageInstruction(images.length);
+        }
 
         logger.info({
             provider: 'OpenAI',
@@ -430,23 +426,26 @@ export class OpenAIProvider implements AIService {
             model: this.model,
             questionLength: questionText.length,
             subject: subject || 'auto',
-            hasImage: !!imageBase64
+            imageCount: images?.length || 0
         }, 'Reanswer Question Request');
         logger.debug({ prompt }, 'Full prompt');
 
         try {
             // 根据是否有图片构建不同的消息内容
             let userContent: OpenAIUserContent = "请根据上述题目提供答案和解析。";
-            if (imageBase64) {
-                // 如果有图片，构建多模态消息
-                const imageUrl = imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}`;
-                logger.debug({ imageLength: imageUrl.length }, 'Image added to request');
+            if (images && images.length > 0) {
+                // 如果有图片，构建多模态消息（多张图按顺序追加）
+                const imageParts = images.map(img => {
+                    const url = img.base64.startsWith('data:') ? img.base64 : `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}`;
+                    return { type: "image_url" as const, image_url: { url } };
+                });
+                logger.debug({ imageCount: images.length }, 'Images added to request');
                 userContent = [
                     { type: "text", text: "请结合图片和题目描述提供答案和解析。" },
-                    { type: "image_url", image_url: { url: imageUrl } }
+                    ...imageParts
                 ];
             } else {
-                logger.debug({ imageBase64Type: typeof imageBase64, hasValue: !!imageBase64 }, 'No image data');
+                logger.debug({ hasImages: !!images?.length }, 'No image data');
             }
 
             // 打印请求参数

@@ -104,12 +104,27 @@ export interface PromptOptions {
     tags: string[];
   }[];
   customTemplate?: string; // Custom template to override default
+  /**
+   * 本次分析的图片数量；大于 1 时提示词附加多图合并说明
+   */
+  imageCount?: number;
   // Pre-fetched tags from database (optional, per subject)
   prefetchedMathTags?: string[];
   prefetchedPhysicsTags?: string[];
   prefetchedChemistryTags?: string[];
   prefetchedBiologyTags?: string[];
   prefetchedEnglishTags?: string[];
+}
+
+/**
+ * 多图场景（一道题由多张照片按顺序拍摄组成）的合并说明
+ */
+export function generateMultiImageInstruction(imageCount: number): string {
+  return `【多张照片说明 (MULTI-IMAGE NOTICE)】
+本次任务提供 ${imageCount} 张照片。这 ${imageCount} 张照片按拍摄顺序属于**同一道题**：
+- 照片顺序即题目内容顺序，前一张末尾与后一张开头是连续内容，请按顺序合并理解为完整题目；
+- 若表格、图形或公式跨图，必须跨图拼接还原，不要把不同照片当作不同题目；
+- 解析（question_text、answer_text 等）必须基于合并后的完整题目输出。`;
 }
 
 export const MATH_RENDERING_INSTRUCTIONS = String.raw`【公式输出约定 MATH_RENDERING_CONTRACT】
@@ -421,12 +436,18 @@ ${englishTagsString}`;
 
   const template = options?.customTemplate || DEFAULT_ANALYZE_TEMPLATE;
 
-  return replaceVariables(template, {
+  const basePrompt = replaceVariables(template, {
     language_instruction: langInstruction,
     knowledge_points_list: tagsSection,
     grade_instruction: generateGradeInstruction(gradeSemester),
     provider_hints: options?.providerHints || ''
   }).trim() + '\n\n' + MATH_RENDERING_INSTRUCTIONS;
+
+  const multiImageInstruction = options?.imageCount && options.imageCount > 1
+    ? '\n\n' + generateMultiImageInstruction(options.imageCount)
+    : '';
+
+  return basePrompt + multiImageInstruction;
 }
 
 /**

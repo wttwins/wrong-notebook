@@ -34,6 +34,7 @@ vi.mock('@/lib/ai/prompts', () => ({
     generateSimilarQuestionPrompt: mocks.similarPrompt,
     generateGeogebraPrompt: mocks.geogebraPrompt,
     generateReanswerPrompt: mocks.reanswerPrompt,
+    generateMultiImageInstruction: vi.fn((count: number) => `【多张照片说明】共 ${count} 张`),
 }));
 
 

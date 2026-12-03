@@ -43,6 +43,7 @@ interface ImportData {
         userId: string;
         subjectId: string | null;
         originalImageUrl: string;
+        originalImages?: string | null;
         ocrText: string | null;
         questionText: string | null;
         answerText: string | null;
@@ -254,6 +255,8 @@ export async function POST(req: Request) {
                         userId: targetUserId,
                         subjectId: newSubjectId || undefined,
                         originalImageUrl: item.originalImageUrl || '',
+                        // 导出为全字段查询，originalImages 随导出带回；旧导出文件无此字段则为 null
+                        originalImages: typeof item.originalImages === 'string' ? item.originalImages : null,
                         ocrText: item.ocrText,
                         questionText: item.questionText,
                         answerText: item.answerText,
