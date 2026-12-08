@@ -136,7 +136,7 @@ export async function POST(request: NextRequest) {
                 if (result.questionText || result.analysis) {
                     textSupport = true;
                     visionSupport = true;
-                    modelInfo = model || 'gemini-2.0-flash';
+                    modelInfo = model || 'gemini-3.6-flash';
                 }
             } else if (provider === 'azure') {
                 if (!endpoint || !deploymentName) {
@@ -198,7 +198,7 @@ export async function POST(request: NextRequest) {
                     );
                     if (result.questionText) {
                         textSupport = true;
-                        modelInfo = model || 'gemini-2.0-flash';
+                        modelInfo = model || 'gemini-3.6-flash';
                     }
                 } else if (provider === 'azure') {
                     const azure = new AzureOpenAIProvider({
