@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
     mockAIService: {
         reanswerQuestion: vi.fn(),
     },
+    mockGetAIService: vi.fn(),
+    mockSubjectFindUnique: vi.fn(),
     mockSession: {
         user: {
             email: 'user@example.com',
@@ -20,7 +22,16 @@ const mocks = vi.hoisted(() => ({
 
 // Mock AI service
 vi.mock('@/lib/ai', () => ({
-    getAIService: vi.fn(() => mocks.mockAIService),
+    getAIService: mocks.mockGetAIService,
+}));
+
+// Mock Prisma（按错题本覆盖模型时查 Subject.llmModel）
+vi.mock('@/lib/prisma', () => ({
+    prisma: {
+        subject: {
+            findUnique: mocks.mockSubjectFindUnique,
+        },
+    },
 }));
 
 // Mock next-auth
@@ -38,9 +49,56 @@ import { POST } from '@/app/api/reanswer/route';
 describe('/api/reanswer', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.mockGetAIService.mockReturnValue(mocks.mockAIService);
+        mocks.mockSubjectFindUnique.mockResolvedValue({ llmModel: null });
     });
 
     describe('POST /api/reanswer (重新回答问题)', () => {
+        it('body 带 subjectId 时应传给 getAIService（按错题本选模型）', async () => {
+            mocks.mockAIService.reanswerQuestion.mockResolvedValue({
+                answerText: 'x = 3',
+                analysis: '解析',
+                knowledgePoints: [],
+            });
+
+            const request = new Request('http://localhost/api/reanswer', {
+                method: 'POST',
+                body: JSON.stringify({
+                    questionText: '求解 x + 2 = 5',
+                    language: 'zh',
+                    subjectId: 'sub-1',
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+
+            expect(response.status).toBe(200);
+            expect(mocks.mockGetAIService).toHaveBeenCalledWith('sub-1');
+        });
+
+        it('不带 subjectId 时传 undefined 走默认模型', async () => {
+            mocks.mockAIService.reanswerQuestion.mockResolvedValue({
+                answerText: 'x = 3',
+                analysis: '解析',
+                knowledgePoints: [],
+            });
+
+            const request = new Request('http://localhost/api/reanswer', {
+                method: 'POST',
+                body: JSON.stringify({
+                    questionText: '求解 x + 2 = 5',
+                    language: 'zh',
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+
+            expect(response.status).toBe(200);
+            expect(mocks.mockGetAIService).toHaveBeenCalledWith(undefined);
+        });
+
         it('应该成功重新回答问题', async () => {
             const aiResult = {
                 answerText: 'x = 3',

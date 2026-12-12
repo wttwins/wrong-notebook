@@ -37,4 +37,25 @@ describe('reanswer request body', () => {
         ]);
         expect(requestBody).not.toHaveProperty('imageBase64');
     });
+
+    it('传入 subjectId 时应带到请求体（按错题本选模型）', () => {
+        const requestBody = buildReanswerRequestBody({
+            questionText: '校正后的题目',
+            language: 'zh',
+            subject: '数学',
+            subjectId: 'sub-1',
+        });
+
+        expect(requestBody.subjectId).toBe('sub-1');
+    });
+
+    it('未传 subjectId 时不携带该字段', () => {
+        const requestBody = buildReanswerRequestBody({
+            questionText: '校正后的题目',
+            language: 'zh',
+            subject: '数学',
+        });
+
+        expect(requestBody).not.toHaveProperty('subjectId');
+    });
 });

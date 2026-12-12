@@ -68,6 +68,7 @@ model KnowledgeTag {
 model Subject {
   id     String @id @default(cuid())
   name   String
+  llmModel String? // 该错题本使用的 LLM 模型名；null = 系统默认
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 

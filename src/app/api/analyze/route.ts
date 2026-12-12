@@ -122,7 +122,7 @@ export async function POST(req: Request) {
         const subjectChinese = subjectName ? subjectNameMapping[subjectName] : null;
 
         logger.info({ userGrade, userGradeSemester, subject: subjectChinese, imageCount: images.length }, 'Calling AI service for image analysis');
-        const aiService = getAIService();
+        const aiService = await getAIService(subjectId);
         const analysisResult = await aiService.analyzeImages(images, language, userGrade, subjectChinese, userGradeSemester);
 
         logger.debug({

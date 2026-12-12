@@ -20,7 +20,7 @@ export async function POST(req: Request) {
 
     try {
         const body = await req.json();
-        const { questionText, language = 'zh', subject, imageBase64, imagesBase64, gradeSemester } = body;
+        const { questionText, language = 'zh', subject, subjectId, imageBase64, imagesBase64, gradeSemester } = body;
 
         // 归一化图片输入：imagesBase64[]（新，多图按顺序）兼容旧 imageBase64（单图）
         // 每项可为 data: URL 或裸 base64，统一解析为 { base64, mimeType }
@@ -57,7 +57,7 @@ export async function POST(req: Request) {
             return badRequest("Missing question text");
         }
 
-        const aiService = getAIService();
+        const aiService = await getAIService(typeof subjectId === 'string' && subjectId ? subjectId : undefined);
 
         // 根据是否有图片选择不同的重新解题方式（多图按顺序传给 AI）
         const result = await aiService.reanswerQuestion(questionText, language, subject, images.length > 0 ? images : undefined, gradeSemester);

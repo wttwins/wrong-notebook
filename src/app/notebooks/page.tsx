@@ -24,10 +24,26 @@ export default function NotebooksPage() {
     const [loading, setLoading] = useState(true);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [renameTarget, setRenameTarget] = useState<Notebook | null>(null);
+    // 候选模型列表（来自 runtime-config 的 aiModels）；为空时不渲染模型选择入口
+    const [modelOptions, setModelOptions] = useState<string[]>([]);
 
     useEffect(() => {
         fetchNotebooks();
+        fetchModelOptions();
     }, []);
+
+    const fetchModelOptions = async () => {
+        try {
+            const config = await apiClient.get<{ aiModels?: { models?: string[]; defaultModel?: string | null } }>("/api/runtime-config");
+            const models = config.aiModels?.models;
+            if (Array.isArray(models) && models.length > 1) {
+                setModelOptions(models);
+            }
+        } catch (error) {
+            // 候选列表加载失败不阻塞页面，模型选择入口保持隐藏
+            console.error("Failed to fetch model options:", error);
+        }
+    };
 
     const fetchNotebooks = async () => {
         try {
@@ -77,6 +93,22 @@ export default function NotebooksPage() {
 
     const handleNotebookClick = (id: string) => {
         router.push(`/notebooks/${id}`);
+    };
+
+    const handleModelChange = async (id: string, model: string | null) => {
+        const target = notebooks.find((n) => n.id === id);
+        if (!target) return;
+        try {
+            const updated = await apiClient.put<Notebook>(`/api/notebooks/${id}`, {
+                name: target.name,
+                llmModel: model,
+            });
+            setNotebooks((prev) => prev.map((n) => (n.id === id ? updated : n)));
+        } catch (error) {
+            console.error(error);
+            const message = (error as { data?: { message?: string } })?.data?.message || t.notebooks?.llmModelSaveError || "Failed to save model selection";
+            alert(message);
+        }
     };
 
     if (loading) {
@@ -136,6 +168,11 @@ export default function NotebooksPage() {
                                 onRename={() => setRenameTarget(notebook)}
                                 onDelete={() => handleDelete(notebook.id, notebook._count?.errorItems || 0, notebook.name)}
                                 itemLabel={t.notebooks?.items || "items"}
+                                llmModel={notebook.llmModel}
+                                modelOptions={modelOptions}
+                                defaultModelLabel={t.notebooks?.llmModelDefault || "Default"}
+                                modelLabel={t.notebooks?.llmModelLabel || "Model"}
+                                onModelChange={handleModelChange}
                             />
                         ))}
                     </div>

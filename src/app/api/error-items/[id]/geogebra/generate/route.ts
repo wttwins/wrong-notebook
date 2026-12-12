@@ -51,7 +51,7 @@ export async function POST(
         // 题目原图一并带入生成（几何图形、函数图像等视觉信息）
         const images = extractItemImages(errorItem.originalImages, errorItem.originalImageUrl);
 
-        const aiService = getAIService();
+        const aiService = await getAIService(errorItem.subjectId ?? undefined);
         const result = await aiService.generateCommandsFromAnalysis(
             questionText,
             errorItem.analysis || "",

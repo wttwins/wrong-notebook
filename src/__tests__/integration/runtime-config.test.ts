@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
     const fixtureConfig = {
         aiProvider: 'openai', allowRegistration: true,
-        openai: { instances: [{ id: 'fixture-id', name: 'Fixture', apiKey: 'fixture-credential', baseUrl: 'http://fixture.internal', model: 'fixture-model' }] },
+        openai: { instances: [{ id: 'fixture-id', name: 'Fixture', apiKey: 'fixture-credential', baseUrl: 'http://fixture.internal', model: 'fixture-model' }], activeInstanceId: 'fixture-id' },
         gemini: { apiKey: 'fixture-gemini-credential', baseUrl: 'http://gemini.internal' },
         azure: { apiKey: 'fixture-azure-credential', endpoint: 'http://azure.internal' },
         prompts: { analyze: 'fixture-private-prompt', similar: 'fixture-similar-prompt' },
@@ -48,14 +48,14 @@ describe('/api/runtime-config', () => {
         mocks.session!.user.role = role;
         const res = await runtimeGET();
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ timeouts: { analyze: 900000 } });
+        expect(await res.json()).toEqual({ timeouts: { analyze: 900000 }, aiModels: { models: ['fixture-model'], defaultModel: 'fixture-model' } });
         expect(res.headers.get('Cache-Control')).toContain('no-store');
     });
     it.each([undefined, 0, -1, NaN, Infinity, '900000'])('uses a finite positive default for malformed timeout %#', async (analyze) => {
         mocks.getAppConfig.mockReturnValue({ timeouts: { analyze } });
         const res = await runtimeGET();
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ timeouts: { analyze: 180000 } });
+        expect(await res.json()).toEqual({ timeouts: { analyze: 180000 }, aiModels: { models: [], defaultModel: null } });
     });
     it('does not broaden /api/settings access for ordinary users', async () => {
         const res = await settingsGET();

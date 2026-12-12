@@ -37,6 +37,8 @@ export interface ModelsResponse {
 export interface Notebook {
     id: string;
     name: string;
+    /** 该错题本使用的 LLM 模型名；null/undefined = 系统默认 */
+    llmModel?: string | null;
     userId: string;
     createdAt: string;
     updatedAt: string;
@@ -127,6 +129,11 @@ export interface OpenAIInstance {
 export interface RuntimeConfig {
     timeouts: {
         analyze: number; // 毫秒；可对已登录用户公开，不包含 AI 配置或密钥
+    };
+    /** 候选 LLM 模型列表（来自 .env LLM_MODELS；defaultModel 为 null 表示不支持按错题本覆盖） */
+    aiModels: {
+        models: string[];
+        defaultModel: string | null;
     };
 }
 

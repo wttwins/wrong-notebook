@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getAppConfig } from '@/lib/config';
+import { resolveCandidateModels } from '@/lib/ai/model-list';
 import { unauthorized, internalError } from '@/lib/api-errors';
 import type { RuntimeConfig } from '@/types/api';
 
@@ -20,6 +21,7 @@ export async function GET() {
             timeouts: {
                 analyze: typeof analyze === 'number' && Number.isFinite(analyze) && analyze > 0 ? analyze : 180000,
             },
+            aiModels: resolveCandidateModels(config.aiProvider, config),
         };
         return NextResponse.json(runtimeConfig, { headers: { 'Cache-Control': 'no-store' } });
     } catch {
