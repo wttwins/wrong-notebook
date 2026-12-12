@@ -21,9 +21,31 @@ resolve_owner() {
 }
 
 resolve_node() {
-  local node_bin
-  node_bin="$(which node)" || { echo "[systemd.sh] 未找到 node，请先进入项目环境（nvm use）再 install" >&2; exit 1; }
-  echo "$node_bin"
+  # Next 16 要求 Node >= 20.9。sudo/systemd 环境的 PATH 可能指向过旧的系统 node
+  # （实测 /usr/bin/node 为 v12，会导致 restart 后服务起不来），
+  # 因此优先扫描 nvm 安装目录，PATH 里的 node 只作兜底且必须通过版本校验。
+  # 可用 NODE_BIN=/path/to/node 显式指定。
+  local node_bin v major
+  if [ -n "${NODE_BIN:-}" ]; then
+    [ -x "$NODE_BIN" ] || { echo "[systemd.sh] NODE_BIN=$NODE_BIN 不可执行" >&2; exit 1; }
+    echo "$NODE_BIN"; return
+  fi
+  local candidates found="" node_bin v major
+  candidates=$(ls -1dv "$HOME"/.nvm/versions/node/*/bin/node /home/*/.nvm/versions/node/*/bin/node 2>/dev/null || true)
+  candidates="$candidates $(which node 2>/dev/null || true)"
+  # 遍历取最后一个（即最新）的合格版本
+  for node_bin in $candidates; do
+    v="$("$node_bin" --version 2>/dev/null || true)"
+    major="${v#v}"; major="${major%%.*}"
+    if [ "${major:-0}" -ge 20 ]; then
+      found="$node_bin"
+    fi
+  done
+  if [ -n "$found" ]; then
+    echo "$found"; return
+  fi
+  echo "[systemd.sh] 未找到 Node >= 20.9（Next 16 要求），请先 nvm use 后重试，或 NODE_BIN=/path/to/node bash scripts/systemd.sh install" >&2
+  exit 1
 }
 
 do_install() {
@@ -52,6 +74,9 @@ Environment=NODE_ENV=production
 Environment=PORT=$PORT
 ExecStartPre=$node_bin -e "require('fs').accessSync('$PROJECT_DIR/.next/BUILD_ID')"
 ExecStart=$node_bin $PROJECT_DIR/node_modules/next/dist/bin/next start -H 0.0.0.0 -p $PORT
+# Next 16 的 next-server 偶发不响应 SIGTERM（journal 实测 restart 卡满默认 90s 超时后才被 SIGKILL），
+# 缩短为 10s：给优雅退出一个机会，超时就强杀（web 服务无状态，强杀无害）
+TimeoutStopSec=10s
 Restart=on-failure
 RestartSec=5s
 StandardOutput=append:$PROJECT_DIR/logs/systemd.log

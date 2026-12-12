@@ -1,11 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Wand2, AlertTriangle } from "lucide-react";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { GeogebraDemo } from "@/components/geogebra-demo";
+import { RetryErrorDialog } from "@/components/geogebra/retry-error-dialog";
 
 type GeoStrings = typeof import("@/lib/translations").translations.en.geogebra;
 
@@ -40,6 +42,8 @@ interface PartEditorProps {
  */
 export function PartEditor({ part, strings: g, fallbackAnalysis, onUpdate, onGenerate }: PartEditorProps) {
     const analysisText = part.analysisText || fallbackAnalysis;
+    // 「AI 修正重试」先弹框让用户补充画布弹窗错误，确认后才发起生成
+    const [retryDialogOpen, setRetryDialogOpen] = useState(false);
 
     return (
         <div className="space-y-3">
@@ -101,7 +105,7 @@ export function PartEditor({ part, strings: g, fallbackAnalysis, onUpdate, onGen
                                 <Button
                                     size="sm"
                                     variant="outline"
-                                    onClick={() => onGenerate(part.key, part.failedCommands!.join("\n"))}
+                                    onClick={() => setRetryDialogOpen(true)}
                                     disabled={part.generating}
                                     className="gap-1 shrink-0"
                                 >
@@ -125,6 +129,18 @@ export function PartEditor({ part, strings: g, fallbackAnalysis, onUpdate, onGen
                     {g.stepsEmpty}
                 </div>
             )}
+
+            {/* 修正重试的错误信息编辑框 */}
+            <RetryErrorDialog
+                open={retryDialogOpen}
+                initialErrors={(part.failedCommands || []).join("\n")}
+                strings={g}
+                onSubmit={(errorText) => {
+                    setRetryDialogOpen(false);
+                    onGenerate(part.key, errorText);
+                }}
+                onCancel={() => setRetryDialogOpen(false)}
+            />
         </div>
     );
 }

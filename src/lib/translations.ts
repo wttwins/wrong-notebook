@@ -28,6 +28,11 @@ export const translations = {
             loadFailed: "Failed to load item",
             commandErrors: "Some commands failed to execute",
             retryFix: "AI Fix & Retry",
+            retryDialogTitle: "Supplement error info",
+            retryDialogDesc: "Failed commands are pre-filled below. Paste any error popup from the page (e.g. \"undefined variable P\") so the AI can fix them together.",
+            retryDialogPlaceholder: "Paste or supplement the error messages shown on the page…",
+            retryDialogConfirm: "Start Fix",
+            retryDialogCancel: "Cancel",
         },
         common: {
             loading: "Loading...",
@@ -778,6 +783,11 @@ export const translations = {
             loadFailed: "题目加载失败",
             commandErrors: "部分命令执行失败",
             retryFix: "AI 修正重试",
+            retryDialogTitle: "补充错误信息",
+            retryDialogDesc: "已预填执行失败的命令。可把页面上弹出的错误提示（如「未定义的变量P」）补充进来，AI 会一并分析修正。",
+            retryDialogPlaceholder: "粘贴或补充页面上弹出的错误信息…",
+            retryDialogConfirm: "开始修正",
+            retryDialogCancel: "取消",
         },
         common: {
             loading: "加载中...",
