@@ -566,7 +566,7 @@ const GEOGEBRA_COMMAND_SYNTAX = `【GeoGebra 命令规范 (COMMAND SYNTAX)】
 - 平行线：ParallelLine(P, l)
 - 角度：Angle(A, B, C)
 - 文本：Text("说明文字", (x, y))
-- 滑动条：a = Slider(-5, 5, 0.1)
+- 滑动条：a = Slider(-5, 5, 0.1)，需要动画时用第 4 参数设速度：a = Slider(-5, 5, 0.1, 1)
 - 轨迹：Locus(P, Q)
 - 反射：Reflect(A, l)
 - 平移：Translate(A, v)
@@ -618,19 +618,23 @@ ${GEOGEBRA_COMMAND_SYNTAX}
 【!!! 关键约束 (CRITICAL RULES) !!!】
 1. 输出必须是合法的 JSON，不要添加 markdown 代码块标记
 2. commands 数组中的每条命令必须是 GeoGebra 可直接执行的语法
-3. setCoordSystem 应根据题目内容合理设置坐标范围
-4. 所有图形对象应设置合适的颜色和样式以便于观察
-5. 确保坐标范围能让所有关键图形和交点清晰可见
-6. description 用简体中文
-7. 如果题目涉及参数讨论（如讨论 a 的取值范围），用滑动条 (Slider) 展示参数变化效果
-8. 对于函数题，应画出函数图像并标注关键点（交点、顶点、渐近线等）
-9. 【!!! 命令语法检查 (COMMAND SYNTAX CHECK) !!!】在生成命令后，必须逐条检查以下内容：
+3. **每条命令必须独立一条，严禁用分号把多条命令连在一条里**——整段同时解析会导致"未定义变量"（前面的定义尚未生效）
+4. setCoordSystem 应根据题目内容合理设置坐标范围
+5. 所有图形对象应设置合适的颜色和样式以便于观察
+6. 确保坐标范围能让所有关键图形和交点清晰可见
+7. description 用简体中文
+8. 如果题目涉及参数讨论（如讨论 a 的取值范围），用滑动条 (Slider) 展示参数变化效果
+9. 对于函数题，应画出函数图像并标注关键点（交点、顶点、渐近线等）
+10. 【!!! 命令语法检查 (COMMAND SYNTAX CHECK) !!!】在生成命令后，必须逐条检查以下内容：
    a. 每个变量在使用前必须已被定义（例如如果使用 F = Intersect(f, g)，则 f 和 g 必须在之前已定义）
    b. 所有命令名称必须是 GeoGebra 官方支持的指令（如平行线用 Line(P, l) 而非 ParallelLine(P, l)）
    c. 命令顺序必须合理：先定义基础对象（点、线、函数），再定义派生对象（交点、轨迹、变换）
    d. 每个命令的语法必须正确（参数数量、类型、顺序与 GeoGebra 官方文档一致）
    e. 如果使用了循环或条件语句，确保语法正确
-   f. 坐标轴范围 (setCoordSystem) 必须在所有绘图命令之前设置`;
+   f. 坐标轴范围 (setCoordSystem) 必须在所有绘图命令之前设置
+   g. 严禁发明不存在的指令——指令名必须逐字正确。常见错误对照：平行线是 Line(P, l)（无 ParallelLine）；垂线是 PerpendicularLine(P, l)（无 VerticalLine）；中点是 Midpoint(A, B)（无 MidPoint）；线段是 Segment(A, B)（无 SegmentLine）；距离是 Distance(P, Q)（无 Dist）；**不存在 SetAnimationSpeed 指令**（它是 JS API 方法名）——动画速度用 Slider 第 4 参数 Slider(min, max, increment, speed)，启动动画用 StartAnimation() 或 SetAnimating(t, true)
+   h. 对象名只允许英文字母（可带数字），禁止用中文命名对象（中文内容只允许出现在 Text("...") 中）；**函数定义名必须是单个字母**（如 f(x) = x^2、g(t) = 2t+1——GeoGebra 不支持多字母函数名，fx(s) = ... 会报"未知的指令"）；**函数自变量不要与已定义的对象重名**（若已有滑动条 s，不要写 f(s) = ...，自变量统一用 x 最稳妥：f(x) = ...）；多个函数用 f、g、h 等不同字母区分；取点的坐标分量用内置函数 x(P)、y(P)——**不存在 Fx/Fy 指令**
+   i. If() 条件命令各分支的返回类型必须一致（同为坐标点或同为数值），条件用 t<=3 形式，多重条件嵌套写 If(t<=3, 值1, If(t<=5, 值2, 值3))`;
 
 const GEOGEBRA_ERROR_FIX_RULES = `【错误修正要求 (ERROR FIX RULES)】
 请严格按以下步骤修正：

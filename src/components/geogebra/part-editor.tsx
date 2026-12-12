@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Wand2 } from "lucide-react";
+import { Loader2, Wand2, AlertTriangle } from "lucide-react";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { GeogebraDemo } from "@/components/geogebra-demo";
 
@@ -21,6 +21,8 @@ export interface PartState {
     analysisText: string | null;
     generating: boolean;
     error: string | null;
+    /** 本轮渲染中执行失败的 GGB 命令（未定义变量/未知指令等） */
+    failedCommands: string[] | null;
 }
 
 interface PartEditorProps {
@@ -81,10 +83,41 @@ export function PartEditor({ part, strings: g, fallbackAnalysis, onUpdate, onGen
             {part.commands ? (
                 <>
                     {part.description && <p className="text-sm text-muted-foreground">{part.description}</p>}
+                    {part.failedCommands && part.failedCommands.length > 0 && (
+                        <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+                            <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-2 text-sm">
+                                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                                    <div>
+                                        <p className="font-medium text-amber-700">
+                                            {g.commandErrors || "部分命令执行失败"}
+                                            （{part.failedCommands.length} 条）
+                                        </p>
+                                        <p className="text-xs text-muted-foreground mt-1 max-h-20 overflow-y-auto font-mono">
+                                            {part.failedCommands.join("；\n")}
+                                        </p>
+                                    </div>
+                                </div>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => onGenerate(part.key, part.failedCommands!.join("\n"))}
+                                    disabled={part.generating}
+                                    className="gap-1 shrink-0"
+                                >
+                                    {part.generating
+                                        ? <Loader2 className="h-4 w-4 animate-spin" />
+                                        : <Wand2 className="h-4 w-4" />}
+                                    {g.retryFix || "AI 修正重试"}
+                                </Button>
+                            </div>
+                        </div>
+                    )}
                     <GeogebraDemo
                         commands={part.commands}
                         height={620}
                         showToolBar={true}
+                        onCommandErrors={(failed) => onUpdate(part.key, { failedCommands: failed })}
                     />
                 </>
             ) : (

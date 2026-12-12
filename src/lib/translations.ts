@@ -26,6 +26,8 @@ export const translations = {
             stepsEmpty: "No figure generated yet. Click 'Generate GGB Commands' above.",
             saveSuccess: "Saved to this item",
             loadFailed: "Failed to load item",
+            commandErrors: "Some commands failed to execute",
+            retryFix: "AI Fix & Retry",
         },
         common: {
             loading: "Loading...",
@@ -771,6 +773,8 @@ export const translations = {
             stepsEmpty: "尚未生成图形，点击「生成 GGB 命令」即可",
             saveSuccess: "已保存到本题",
             loadFailed: "题目加载失败",
+            commandErrors: "部分命令执行失败",
+            retryFix: "AI 修正重试",
         },
         common: {
             loading: "加载中...",

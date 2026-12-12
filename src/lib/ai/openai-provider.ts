@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import * as undici from "undici";
 import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult, AnalyzeImageInput } from "./types";
 import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraCommandsPrompt } from './prompts';
 import { extractJsonObject } from './json-extract';
@@ -50,9 +51,21 @@ export class OpenAIProvider implements AIService {
             throw new Error("AI_AUTH_ERROR: OPENAI_API_KEY is required for OpenAI provider");
         }
 
+        // Node 内置 fetch（undici）的 headersTimeout 默认 300 秒——非流式 LLM 调用
+        // 响应头要等模型全部生成完才返回，超过 300 秒会被 undici 掐断并包装成
+        // "Request timed out"。这里给客户端配置自定义 dispatcher，取消 undici 层
+        // 的头/体超时，让超时完全由 SDK 的 timeout 参数（默认 600s）统一控制。
+        const longTimeoutDispatcher = new undici.Agent({
+            headersTimeout: 0,
+            bodyTimeout: 0,
+        });
+
         this.openai = new OpenAI({
             apiKey: apiKey,
             baseURL: baseURL || undefined,
+            fetchOptions: {
+                dispatcher: longTimeoutDispatcher,
+            } as any,
             defaultHeaders: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             },

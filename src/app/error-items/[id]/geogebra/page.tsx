@@ -44,6 +44,7 @@ function newPart(): PartState {
         analysisText: null,
         generating: false,
         error: null,
+        failedCommands: null,
     };
 }
 
@@ -157,6 +158,7 @@ export default function GeogebraDemoPage() {
                 const patch: Partial<PartState> = {
                     commands: JSON.stringify(result.commands),
                     description: result.description,
+                    failedCommands: null, // 新一轮生成，清空上一轮的失败记录
                 };
                 const next = partsRef.current.map((p) => (p.key === key ? { ...p, ...patch } : p));
                 partsRef.current = next;

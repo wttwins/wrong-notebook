@@ -11,6 +11,8 @@ interface GeogebraDemoProps {
     showAlgebraInput?: boolean;
     showMenuBar?: boolean;
     className?: string;
+    /** 命令执行完成后回调失败的命令列表（undefined 变量/未知指令等），供 AI 修正重试 */
+    onCommandErrors?: (failedCommands: string[]) => void;
 }
 
 // ── Singleton script loader ─────────────────────────────────────────────
@@ -37,6 +39,38 @@ function loadGeoGebraScript(): Promise<void> {
 }
 
 // ── Command helpers ─────────────────────────────────────────────────────
+/**
+ * 按顶层分号拆分一行内的多条命令（尊重引号与括号嵌套，不误伤
+ * Text("...;...") 与嵌套结构）。AI 常把多条命令用 ; 连在一行——整段一次
+ * evalCommand 会被 GeoGebra 同时解析，导致"未定义变量"（定义尚未生效）。
+ */
+function splitTopLevelSemicolons(line: string): string[] {
+    const parts: string[] = [];
+    let depth = 0;
+    let quote: string | null = null;
+    let cur = "";
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (quote) {
+            cur += ch;
+            if (ch === "\\") { cur += line[++i] ?? ""; continue; }
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth--;
+        if (ch === ";" && depth === 0) {
+            if (cur.trim()) parts.push(cur.trim());
+            cur = "";
+            continue;
+        }
+        cur += ch;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return parts;
+}
+
 function parseCommands(raw: string): string[] {
     if (!raw?.trim()) return [];
     const t = raw.trim();
@@ -44,10 +78,15 @@ function parseCommands(raw: string): string[] {
         try {
             const a = JSON.parse(t);
             if (Array.isArray(a))
-                return a.filter((c): c is string => typeof c === "string" && c.trim() !== "");
+                return a
+                    .filter((c): c is string => typeof c === "string" && c.trim() !== "")
+                    .flatMap((c) => splitTopLevelSemicolons(c))
+                    .filter((c) => c && !c.startsWith("//"));
         } catch { /* fall through */ }
     }
-    return t.split("\n").map((c) => c.trim()).filter((c) => c && !c.startsWith("//"));
+    return t.split("\n")
+        .flatMap((c) => splitTopLevelSemicolons(c.trim()))
+        .filter((c) => c && !c.startsWith("//"));
 }
 
 const API_PREFIXES = [
@@ -55,7 +94,24 @@ const API_PREFIXES = [
     "setlinethickness", "setlinestyle", "setpointsize", "setpointstyle",
     "setlabelvisible", "setcaption", "setvisible", "setfilling",
     "setvalue", "setfixed", "setbackgroundcolor",
+    // AI 常把 JS API 方法名当脚本指令发（这些名字不是 GeoGebra 脚本指令），
+    // 路由到画布 API 直接调用，等效实现模型意图
+    "setanimationspeed", "setanimating", "startanimation", "stopanimation",
 ];
+
+// GeoGebra 官方脚本指令（小写），用于区分"函数定义名"与"指令调用"
+const GGB_KNOWN_COMMANDS = new Set([
+    "if", "slider", "segment", "circle", "line", "point", "polygon",
+    "intersect", "midpoint", "perpendicularline", "parallelline", "angle",
+    "text", "locus", "reflect", "translate", "rotate", "ellipse", "distance",
+    "function", "derivative", "integral", "root", "extremum", "vector",
+    "sum", "max", "min", "setvalue", "setcolor", "setanimating",
+    "startanimation", "setanimationspeed", "setlinestyle", "setlinewidth",
+    "setpointsize", "setpointstyle", "setcaption", "setfilling", "setfixed",
+    "settrace", "setlabelmode", "setconditionalcolor", "zoomin", "zoomout",
+    "pan", "centerof", "setactview", "setgridvisible", "showaxes", "showgrid",
+    ...API_PREFIXES,
+]);
 
 // 绘图命令但参数中包含字符串字面量（引号），无法走 evalCommand 的自由文本通道
 // （该通道出于安全会拒绝含引号的命令），因此用专用解析器处理。
@@ -179,38 +235,134 @@ function parseApiArgs(cmd: string): { m: string; a: unknown[] } | null {
     catch { return null; }
 }
 
-function runCommands(api: any, cmds: string[]) {
+/**
+ * GeoGebra 的函数定义名必须是单个字母（多字母名如 fx(s)= 会被当作指令解析，
+ * 报"未知的指令"）。扫描整批命令中形如 Name(...) = 的多字母函数定义，
+ * 统一重命名为未被占用的单个小写字母（定义与全部引用一致改名）。
+ */
+function normalizeFunctionNames(cmds: string[]): string[] {
+    const isLiteral = cmds.map(isLiteralCommand);
+    const codeCmds = cmds.filter((_, i) => !isLiteral[i]);
+
+    // 已定义的对象名（行首赋值/定义，如 s = Slider(...)、P = (1,2)）
+    const definedNames = new Set<string>();
+    for (const c of codeCmds) {
+        const m = c.match(/^\s*([A-Za-z][A-Za-z0-9]*)\s*=/);
+        if (m) definedNames.add(m[1]);
+    }
+
+    // 收集已占用的单个小写字母（函数/变量名命名空间与命令名不冲突）
+    const usedLower = new Set<string>();
+    for (const c of codeCmds) {
+        for (const m of c.matchAll(/\b([a-z])\b/g)) usedLower.add(m[1]);
+    }
+
+    // 找出多字母函数定义名（排除已知指令；单字母名合法，不动）
+    const defNames = new Set<string>();
+    for (const c of codeCmds) {
+        const m = c.match(/^([A-Za-z][A-Za-z0-9]*)\s*\([^)]*\)\s*=/);
+        if (m && m[1].length > 1 && !GGB_KNOWN_COMMANDS.has(m[1].toLowerCase())) {
+            defNames.add(m[1]);
+        }
+    }
+    if (defNames.size === 0) return cmds;
+
+    // 按偏好顺序分配未占用的单字母名
+    const pool = ['f', 'g', 'h', 'u', 'v', 'w', 'k', 'm', 'n'];
+    const assigned = new Map<string, string>();
+    for (const name of defNames) {
+        const letter = pool.find((l) => !usedLower.has(l) && ![...assigned.values()].includes(l))
+            ?? pool.find((l) => ![...assigned.values()].includes(l))
+            ?? name.charAt(0).toLowerCase();
+        assigned.set(name, letter);
+        usedLower.add(letter);
+    }
+
+    let out = cmds.map((c, i) => {
+        if (isLiteral[i]) return c;
+        let s = c;
+        for (const [name, letter] of assigned) {
+            s = s.replace(new RegExp(`\\b${name}\\b`, 'g'), letter);
+        }
+        return s;
+    });
+
+    // 函数自变量与已有对象重名时（如已有滑动条 s，又写 f(s) = ...），
+    // GeoGebra 不把它当函数定义，转而求值报"未定义的变量"。
+    // 在该定义行内把自变量一致改为未占用的字母（推荐 x），行内所有引用同步改名。
+    const paramPool = ['x', 'u', 'v', 'w', 'k'];
+    out = out.map((c) => {
+        const m = c.match(/^([a-z])\(([A-Za-z])\)\s*=/);
+        if (!m) return c;
+        const func = m[1];
+        const param = m[2];
+        const conflict = (definedNames.has(param) && param !== func)
+            || (assigned.has(param) && assigned.get(param) !== param);
+        if (!conflict) return c;
+        const newParam = paramPool.find((l) => l !== func
+            && !definedNames.has(l) && !usedLower.has(l))
+            ?? 'x';
+        usedLower.add(newParam);
+        return c.replace(new RegExp(`\\b${param}\\b`, 'g'), newParam);
+    });
+
+    return out;
+}
+
+function runCommands(api: any, cmds: string[]): string[] {
     // Text() 等含字符串字面量的命令需要唯一标签，避免多个文本对象互相覆盖
     let labelSeq = 0;
+    // 收集执行失败的命令（未定义的变量、未知的指令等），回传给 AI 修正
+    const failed: string[] = [];
 
-    for (const cmd of cmds) {
+    // GeoGebra 函数定义名必须是单个字母（多字母名如 fx(s)= 会被当作指令解析，
+    // 报"未知的指令"）。先把整批命令中的多字母函数定义统一重命名为未占用的
+    // 单个小写字母，再逐条执行。
+    const normalized = normalizeFunctionNames(cmds);
+
+    for (let cmd of normalized) {
         try {
             if (isApiCall(cmd)) {
                 const p = parseApiArgs(cmd);
-                if (p && typeof api[p.m] === 'function') api[p.m](...p.a);
+                if (p) {
+                    // 方法名大小写自适应：AI 常发 PascalCase 的 JS API 名（如 SetAnimationSpeed），
+                    // 而画布 API 是小驼峰（setAnimationSpeed），按原样 → 首字母小写逐级回退查找
+                    const candidates = [p.m, p.m.charAt(0).toLowerCase() + p.m.slice(1)];
+                    const fn = candidates.map((n) => api[n]).find((f) => typeof f === 'function');
+                    if (fn) fn(...p.a);
+                    else failed.push(cmd);
+                } else {
+                    failed.push(cmd);
+                }
             } else if (isLiteralCommand(cmd)) {
                 // Text("说明", (x, y)) 这类命令含有引号，会被下面的安全过滤拒绝，
                 // 因此改走这里：校验后分配唯一标签，再交给 evalCommand 执行。
                 const p = parseLiteralCommand(cmd);
                 if (!p) {
                     console.warn(`[GGB] Blocked unsafe command: ${cmd.substring(0, 60)}`);
+                    failed.push(cmd);
                     continue;
                 }
                 const label = `ggbText${labelSeq++}`;
-                api.evalCommand(`${label} = ${cmd.trim()}`);
+                const ok = api.evalCommand(`${label} = ${cmd.trim()}`);
+                if (!ok) failed.push(cmd);
             } else {
                 // Basic command validation: only allow safe characters
                 const sanitized = cmd.trim();
                 if (sanitized && !/[<>'"]/.test(sanitized)) {
-                    api.evalCommand(sanitized);
+                    const ok = api.evalCommand(sanitized);
+                    if (!ok) failed.push(cmd);
                 } else {
                     console.warn(`[GGB] Blocked potentially unsafe command: ${cmd.substring(0, 50)}`);
+                    failed.push(cmd);
                 }
             }
         } catch (e) {
             console.warn(`[GGB] Failed: ${cmd}`, e);
+            failed.push(cmd);
         }
     }
+    return failed;
 }
 
 // ── Component ───────────────────────────────────────────────────────────
@@ -221,6 +373,7 @@ export function GeogebraDemo({
     showAlgebraInput = false,
     showMenuBar = false,
     className = "",
+    onCommandErrors,
 }: GeogebraDemoProps) {
     // This ref points to a div that React NEVER puts children into.
     // All GeoGebra DOM is injected via innerHTML in the effect, so
@@ -228,6 +381,9 @@ export function GeogebraDemo({
     const ggbHostRef = useRef<HTMLDivElement>(null);
     const apiRef = useRef<any>(null);
     const idRef = useRef(`ggb-${Math.random().toString(36).slice(2, 9)}`);
+    // 最新回调 ref：effect 依赖不含回调，避免回调身份变化触发 applet 重建
+    const onCommandErrorsRef = useRef(onCommandErrors);
+    onCommandErrorsRef.current = onCommandErrors;
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -314,8 +470,10 @@ export function GeogebraDemo({
                             const w = ggbHostRef.current?.offsetWidth || ggbDiv.offsetWidth || 800;
                             api.setSize(w, height);
                         }
-                        runCommands(api, cmds);
+                        const failedCommands = runCommands(api, cmds);
                         setLoading(false);
+                        // 有执行失败的命令时回传给调用方（供 AI 修正重试）
+                        if (failedCommands.length > 0) onCommandErrorsRef.current?.(failedCommands);
                     },
                 }, true);
                 // deployggb.js auto-resolves the codebase — do NOT call setHTML5Codebase
