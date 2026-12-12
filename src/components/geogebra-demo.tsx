@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Loader2, Maximize2, Minimize2, RotateCcw, RefreshCw } from "lucide-react";
+import { Loader2, Fullscreen } from "lucide-react";
 
 interface GeogebraDemoProps {
     commands: string;
@@ -11,8 +11,6 @@ interface GeogebraDemoProps {
     showAlgebraInput?: boolean;
     showMenuBar?: boolean;
     className?: string;
-    onRegenerate?: (errors?: string) => Promise<void>;
-    onSaveCommands?: (commands: string) => Promise<void>;
 }
 
 // ── Singleton script loader ─────────────────────────────────────────────
@@ -223,7 +221,6 @@ export function GeogebraDemo({
     showAlgebraInput = false,
     showMenuBar = false,
     className = "",
-    onRegenerate,
 }: GeogebraDemoProps) {
     // This ref points to a div that React NEVER puts children into.
     // All GeoGebra DOM is injected via innerHTML in the effect, so
@@ -234,8 +231,47 @@ export function GeogebraDemo({
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [expanded, setExpanded] = useState(true);
-    const [regenerating, setRegenerating] = useState(false);
+    const [isFullscreen, setIsFullscreen] = useState(false);
+
+    const containerRef = useRef<HTMLDivElement>(null);
+
+    // ── 全屏切换（浏览器 Fullscreen API）────────────────────────────────
+    const handleFullscreen = useCallback(() => {
+        const el = containerRef.current;
+        if (!el) return;
+        if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => { /* 忽略 */ });
+        } else {
+            el.requestFullscreen().catch(() => { /* iOS 等不支持时静默忽略 */ });
+        }
+    }, []);
+
+    // 全屏状态变化时只更新状态；实际尺寸调整由下方 effect 在布局回流后执行
+    useEffect(() => {
+        const onChange = () => {
+            setIsFullscreen(document.fullscreenElement === containerRef.current);
+        };
+        document.addEventListener("fullscreenchange", onChange);
+        return () => document.removeEventListener("fullscreenchange", onChange);
+    }, []);
+
+    // 全屏进入/退出（或 height 变化）后调整画布尺寸。
+    // 等一帧让浏览器完成布局回流再测量宽度，否则退出全屏瞬间会量到过渡尺寸导致画布变小。
+    useEffect(() => {
+        const raf = requestAnimationFrame(() => {
+            const ggbDiv = ggbHostRef.current?.firstElementChild as HTMLElement | null;
+            if (!ggbDiv) return;
+            const w = isFullscreen
+                ? window.innerWidth
+                : (ggbHostRef.current?.offsetWidth || ggbDiv.offsetWidth || 800);
+            const h = isFullscreen ? window.innerHeight : height;
+            ggbDiv.style.width = "100%";
+            ggbDiv.style.height = `${h}px`;
+            const api = apiRef.current;
+            if (api?.setSize) api.setSize(w, h);
+        });
+        return () => cancelAnimationFrame(raf);
+    }, [isFullscreen, height]);
 
     const cmds = useMemo(() => parseCommands(commands), [commands]);
 
@@ -313,45 +349,10 @@ export function GeogebraDemo({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cmds, showToolBar, showAlgebraInput, showMenuBar]);
 
-    // ── Resize when expanded toggles ────────────────────────────────────
-    useEffect(() => {
-        const ggbDiv = ggbHostRef.current?.firstElementChild as HTMLElement | null;
-        if (!ggbDiv) return;
-        const h = expanded ? 700 : height;
-        ggbDiv.style.width = '100%';
-        ggbDiv.style.height = `${h}px`;
-        const api = apiRef.current;
-        if (api?.setSize) {
-            const w = ggbHostRef.current?.offsetWidth || ggbDiv.offsetWidth || 800;
-            api.setSize(w, h);
-        }
-    }, [expanded, height]);
-
-    // ── Reset ───────────────────────────────────────────────────────────
-    const handleReset = useCallback(() => {
-        const api = apiRef.current;
-        if (!api) return;
-        try {
-            api.resetConstruction();
-            setTimeout(() => { if (apiRef.current) runCommands(apiRef.current, cmds); }, 300);
-        } catch (e) { console.warn("[GGB] Reset failed", e); }
-    }, [cmds]);
-
-    // ── Regenerate ──────────────────────────────────────────────────────
-    const handleRegenerate = useCallback(async () => {
-        if (!onRegenerate || regenerating) return;
-        setRegenerating(true);
-        try {
-            await onRegenerate();
-        } finally {
-            setRegenerating(false);
-        }
-    }, [onRegenerate, regenerating]);
-
     if (cmds.length === 0) return null;
 
     return (
-        <div className={`relative rounded-lg border bg-card ${className}`}>
+        <div ref={containerRef} className={`relative rounded-lg border bg-card ${className}`}>
             {/* Header */}
             <div className="flex items-center justify-between px-3 py-2 border-b bg-muted/30">
                 <div className="flex items-center gap-2">
@@ -361,25 +362,10 @@ export function GeogebraDemo({
                     {loading && <Loader2 className="h-3 w-3 md:h-5 md:w-5 animate-spin text-muted-foreground" />}
                 </div>
                 <div className="flex items-center gap-1">
-                    {onRegenerate && (
-                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1"
-                            onClick={handleRegenerate} title="重新生成" disabled={regenerating || loading}>
-                            {regenerating
-                                ? <Loader2 className="h-3.5 w-3.5 md:h-6 md:w-6 animate-spin" />
-                                : <RefreshCw className="h-3.5 w-3.5 md:h-6 md:w-6" />}
-                            <span>重新生成</span>
-                        </Button>
-                    )}
                     <Button variant="ghost" size="sm" className="h-7 w-7 p-0"
-                        onClick={handleReset} title="重置" disabled={loading}>
-                        <RotateCcw className="h-3.5 w-3.5 md:h-6 md:w-6" />
-                    </Button>
-                    <Button variant="ghost" size="sm" className="h-7 w-7 p-0"
-                        onClick={() => setExpanded((v) => !v)}
-                        title={expanded ? "缩小" : "放大"}>
-                        {expanded
-                            ? <Minimize2 className="h-3.5 w-3.5 md:h-6 md:w-6" />
-                            : <Maximize2 className="h-3.5 w-3.5 md:h-6 md:w-6" />}
+                        onClick={handleFullscreen}
+                        title={isFullscreen ? "退出全屏" : "全屏"}>
+                        <Fullscreen className="h-3.5 w-3.5 md:h-6 md:w-6" />
                     </Button>
                 </div>
             </div>

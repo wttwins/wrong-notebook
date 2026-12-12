@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult, AnalyzeImageInput } from "./types";
-import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraPrompt } from './prompts';
+import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraCommandsPrompt } from './prompts';
+import { extractJsonObject } from './json-extract';
 import { getAppConfig } from '../config';
 import { safeParseParsedQuestion } from './schema';
 import { getMathTagsFromDB, getTagsFromDB } from './tag-service';
@@ -507,61 +508,113 @@ export class OpenAIProvider implements AIService {
         }
     }
 
-    async analyzeForGeogebra(questionText: string, answerText: string, analysis: string, previousErrors?: string): Promise<GeogebraAnalysisResult> {
-        const prompt = generateGeogebraPrompt(questionText, answerText, analysis, previousErrors);
-
-        logger.info({
-            provider: 'OpenAI',
-            model: this.model,
-            questionLength: questionText.length,
-        }, 'GeoGebra Analysis Request');
-
+    /** GeoGebra 请求底座：发送提示词（可附题目图片）→ 提取 JSON 对象。空响应/非法 JSON 自动重试一次 */
+    private async geogebraRequest(prompt: string, images?: AnalyzeImageInput[]): Promise<Record<string, unknown>> {
         try {
-            const response = await this.openai.chat.completions.create(
-                this.withThinking({
+            let lastError: Error | null = null;
+            // 有图时 user 消息升级为多模态 content 数组（与 analyzeImages 同格式）
+            const userContent: string | Array<
+                | { type: "text"; text: string }
+                | { type: "image_url"; image_url: { url: string } }
+            > =
+                images && images.length > 0
+                    ? [
+                        { type: "text", text: "请按提示词要求输出 JSON。" },
+                        ...images.map((img): { type: "image_url"; image_url: { url: string } } => ({
+                            type: "image_url",
+                            image_url: { url: `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}` },
+                        })),
+                    ]
+                    : "请按提示词要求输出 JSON。";
+            // 思考模式自适应：显式配置优先；未配置时不发送 thinking 字段；
+            // 空响应（思维链吃满配额，kimi 类）→ 重试强制禁用；
+            // 端点拒绝 disabled（要求 adaptive thinking，MiniMax-M4 类）→ 重试省略字段。
+            let mode: 'auto' | 'force-disabled' | 'omit' = 'auto';
+            for (let attempt = 1; attempt <= 2; attempt++) {
+                const params: Record<string, unknown> = {
                     model: this.model,
                     messages: [
                         { role: "system", content: prompt },
-                        { role: "user", content: "请分析上述题目并生成 GeoGebra 演示命令。" }
+                        { role: "user", content: userContent }
                     ],
-                    // 该任务需要输出较大的 JSON（多条 GeoGebra 命令）；
-                    // PR 的 8192 预算保留，但不得扩散到其他任务。
-                    // 保留旧未知端点无 thinking 字段；显式选择仍优先于自动识别。
-                    max_tokens: 8192,
-                }, false) as any
-            );
+                    // 配额 64k：GeoGebra 输出 token 较大（多条命令的大 JSON），主流程为 32k
+                    max_tokens: 65536,
+                };
+                if (mode === 'force-disabled') {
+                    params.thinking = { type: 'disabled' };
+                } else if (mode !== 'omit') {
+                    const tp = this.thinkingParam(false);
+                    if (tp.thinking !== undefined) params.thinking = tp.thinking;
+                }
 
-            const text = response.choices[0]?.message?.content || '';
-            logger.debug({ rawResponse: text }, 'GeoGebra AI raw response');
+                let text = '';
+                try {
+                    // 非流式：等模型整体生成完再返回（GGB 命令需要整体解析后一次性渲染）。
+                    // maxRetries: 0 —— 禁用 SDK 静默自动重试（默认 2 次），避免一次点击
+                    // 产生多次顺序模型调用；超时对齐前端 600s，失败立即返回明确错误。
+                    const response: any = await this.openai.chat.completions.create(params as any, {
+                        timeout: 600_000,
+                        maxRetries: 0,
+                    });
+                    text = response?.choices?.[0]?.message?.content || '';
+                } catch (e) {
+                    const msg = e instanceof Error ? e.message : String(e);
+                    if (attempt === 1 && /adaptive thinking|is not allowed|effort=none/i.test(msg)) {
+                        lastError = e instanceof Error ? e : new Error(msg);
+                        logger.warn({ attempt, model: this.model }, '端点拒绝禁用思考，下次省略 thinking 字段重试');
+                        mode = 'omit';
+                        continue;
+                    }
+                    throw e;
+                }
 
-            if (!text) throw new Error("Empty response from AI");
+                // 记录模型返回的完整结果，与 GeoGebra prompt sent 日志对照排查
+                logger.info({ result: text, attempt, thinkingMode: mode }, 'GeoGebra prompt result');
 
-            // Extract JSON from response (handle possible markdown code blocks)
-            let jsonStr = text.trim();
-            const jsonMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
-            if (jsonMatch) {
-                jsonStr = jsonMatch[1].trim();
+                if (!text) {
+                    // 思考模型偶发把 token 全部耗在推理上导致正文为空，下次强制禁用思考重试
+                    lastError = new Error("Empty response from AI");
+                    mode = 'force-disabled';
+                    continue;
+                }
+
+                const parsed = extractJsonObject(text);
+                if (!parsed) {
+                    lastError = new Error("AI_RESPONSE_INVALID: GeoGebra 响应不是合法 JSON");
+                    continue;
+                }
+                return parsed;
             }
-
-            // Try to find JSON object
-            const objStart = jsonStr.indexOf('{');
-            const objEnd = jsonStr.lastIndexOf('}');
-            if (objStart !== -1 && objEnd !== -1) {
-                jsonStr = jsonStr.substring(objStart, objEnd + 1);
-            }
-
-            const parsed = JSON.parse(jsonStr);
-
-            return {
-                suitable: Boolean(parsed.suitable),
-                commands: Array.isArray(parsed.commands) ? parsed.commands : [],
-                description: parsed.description || "",
-            };
+            throw lastError ?? new Error("Empty response from AI");
         } catch (error) {
             logger.error({ error, stack: error instanceof Error ? error.stack : undefined }, 'Error during GeoGebra analysis');
             this.handleError(error);
             throw error;
         }
+    }
+
+    async generateCommandsFromAnalysis(questionText: string, analysisText: string, previousErrors?: string, images?: AnalyzeImageInput[]): Promise<GeogebraAnalysisResult> {
+        const prompt = generateGeogebraCommandsPrompt(questionText, analysisText, previousErrors);
+
+        logger.info({
+            provider: 'OpenAI',
+            model: this.model,
+            questionLength: questionText.length,
+            imageCount: images?.length || 0,
+        }, 'GeoGebra commands request');
+
+        // 记录发送给模型的完整提示词，便于排查生成质量问题
+        logger.info({ prompt }, 'GeoGebra prompt sent');
+
+        const parsed = await this.geogebraRequest(prompt, images);
+
+        return {
+            suitable: Boolean(parsed.suitable),
+            commands: Array.isArray(parsed.commands)
+                ? parsed.commands.filter((c): c is string => typeof c === 'string' && c.trim() !== "")
+                : [],
+            description: typeof parsed.description === 'string' ? parsed.description : "",
+        };
     }
 
     private handleError(error: unknown) {

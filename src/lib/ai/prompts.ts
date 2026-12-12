@@ -546,42 +546,10 @@ export const DEFAULT_REANSWER_TEMPLATE = `【角色与核心任务 (ROLE AND COR
 {{provider_hints}}`;
 
 /**
- * GeoGebra 动态演示生成提示词
- * 用于判断题目是否可以用 GeoGebra 演示，以及生成对应的 GeoGebra 命令
+ * GeoGebra 动态演示提示词
+ * 基于题目与已有解析结果，直接生成 GeoGebra 命令（构造顺序由 AI 自行设计）
  */
-export const DEFAULT_GEOGEBRA_PROMPT = `【角色与核心任务 (ROLE AND CORE TASK)】
-你是一位专业的 GeoGebra 数学可视化专家。你的任务是分析一道数学题目，判断它是否适合用 GeoGebra 进行动态可视化演示。如果适合，生成可以直接在 GeoGebra 中执行的命令。
-
-【题目内容 (QUESTION)】
-{{question_text}}
-
-【答案内容 (ANSWER)】
-{{answer_text}}
-
-【解析内容 (ANALYSIS)】
-{{analysis}}
-
-{{error_feedback}}
-
-【判断标准 (SUITABILITY CRITERIA)】
-适合用 GeoGebra 演示的题目类型：
-1. **函数与图像**：一次函数、二次函数、反比例函数、指数函数、对数函数、三角函数等
-2. **几何图形**：三角形、四边形、圆、直线关系（平行、垂直）、角度
-3. **解析几何**：直线方程、圆的方程、椭圆、双曲线、抛物线
-4. **向量**：向量运算、向量的几何表示
-5. **概率统计**：数据分布图、正态分布曲线
-6. **不等式**：线性规划、可行域
-7. **立体几何**（部分可演示）：截面、展开图
-
-不适合用 GeoGebra 演示的题目类型：
-1. 纯文字推理题、证明题（无图形元素）
-2. 纯计算题（如解方程、化简表达式）
-3. 概念辨析题、选择题（无几何内容）
-4. 英语、语文、历史等非理科题目
-5. 概率计算（无图形意义的）
-6. 数列通项公式推导（无图形意义的）
-
-【GeoGebra 命令规范 (COMMAND SYNTAX)】
+const GEOGEBRA_COMMAND_SYNTAX = `【GeoGebra 命令规范 (COMMAND SYNTAX)】
 如果适合演示，生成 GeoGebra 命令数组。每条命令一行，支持以下类型：
 
 **GeoGebra 绘图命令（通过 evalCommand 执行）：**
@@ -615,15 +583,36 @@ export const DEFAULT_GEOGEBRA_PROMPT = `【角色与核心任务 (ROLE AND CORE 
 - setPointStyle("对象名", 4)  -- 点样式 (3-8)
 - setLabelVisible("对象名", true)  -- 显示/隐藏标签
 - setCaption("对象名", "LaTeX标签")  -- 设置标签文本
-- setFilling("对象名", 0.3)  -- 设置填充透明度 (0-1)
+- setFilling("对象名", 0.3)  -- 设置填充透明度 (0-1)`;
+
+export const DEFAULT_GEOGEBRA_COMMANDS_PROMPT = `【角色与核心任务 (ROLE AND CORE TASK)】
+你是一位专业的 GeoGebra 命令生成专家。题目已经完成解析，请根据题目内容与解析结果，自行设计图形构造顺序，生成可以直接在 GeoGebra 中执行的命令。
+
+【题目内容 (QUESTION)】
+{{question_text}}
+
+{{error_feedback}}
+
+【解析内容 (ANALYSIS)】
+{{analysis}}
+
+【题目图片 (QUESTION IMAGES)】
+若本次请求附带题目原图，请结合图片中的图形、几何关系、函数图像等视觉信息设计构造。
+
+【构造设计要求 (CONSTRUCTION DESIGN)】
+- 从解析中提取需要可视化的对象（函数、几何图形、动点、轨迹等），按依赖顺序自行安排构造步骤
+- 涉及运动/变化过程的题目，用滑动条 (Slider) 配合 If/动画命令演示
+- 若题目包含多个小问，当前只为【题目内容】中给出的小问生成图形
+
+${GEOGEBRA_COMMAND_SYNTAX}
 
 【输出格式 (OUTPUT FORMAT)】
 你的响应必须**只有以下 JSON 格式**，不要包含其他任何文字：
 
-如果题目**适合**用 GeoGebra 演示：
+适合演示：
 {"suitable": true, "commands": ["命令1", "命令2", "命令3", ...], "description": "简要说明演示内容"}
 
-如果题目**不适合**用 GeoGebra 演示：
+不适合演示：
 {"suitable": false, "commands": [], "description": "不适合原因简述"}
 
 【!!! 关键约束 (CRITICAL RULES) !!!】
@@ -643,32 +632,30 @@ export const DEFAULT_GEOGEBRA_PROMPT = `【角色与核心任务 (ROLE AND CORE 
    e. 如果使用了循环或条件语句，确保语法正确
    f. 坐标轴范围 (setCoordSystem) 必须在所有绘图命令之前设置`;
 
+const GEOGEBRA_ERROR_FIX_RULES = `【错误修正要求 (ERROR FIX RULES)】
+请严格按以下步骤修正：
+1. 检查每条失败命令，确认是语法错误、变量未定义还是命令名称错误
+2. 如果是"未定义变量X"，在命令之前添加定义该变量的命令，或调整命令顺序
+3. 如果是"未知的指令"，替换为 GeoGebra 官方支持的等效命令（如 Line(P, l) 替代 ParallelLine(P, l)）
+4. 重新排列所有命令的顺序，确保每个对象在使用前已定义
+5. 生成后再次逐条检查：每条命令的语法、变量引用、依赖关系是否正确`;
+
 /**
- * 生成 GeoGebra 分析提示词
+ * 生成 GeoGebra 命令提示词（基于题目与已有解析直接生成）
  */
-export function generateGeogebraPrompt(
+export function generateGeogebraCommandsPrompt(
     questionText: string,
-    answerText: string,
-    analysis: string,
+    analysisText: string,
     previousErrors?: string
 ): string {
-    let prompt = DEFAULT_GEOGEBRA_PROMPT.replace(
-        "{{question_text}}",
-        questionText
-    )
-        .replace("{{answer_text}}", answerText)
-        .replace("{{analysis}}", analysis);
+    const errorFeedback = previousErrors?.trim()
+        ? `【上次执行错误 (PREVIOUS ERRORS)】\n上次生成的 GeoGebra 命令执行时出现了以下错误，请分析错误原因并在这次生成中修正：\n${previousErrors.trim()}\n\n${GEOGEBRA_ERROR_FIX_RULES}\n`
+        : "";
 
-    if (previousErrors?.trim()) {
-        prompt = prompt.replace(
-            "{{error_feedback}}",
-            `【上次执行错误 (PREVIOUS ERRORS)】\n上次生成的 GeoGebra 命令执行时出现了以下错误，请分析错误原因并在这次生成中修正：\n${previousErrors}\n\n【错误修正要求 (ERROR FIX RULES)】\n请严格按以下步骤修正：\n1. 检查每条失败命令，确认是语法错误、变量未定义还是命令名称错误\n2. 如果是"未定义变量X"，在命令之前添加定义该变量的命令，或调整命令顺序\n3. 如果是"未知的指令"，替换为 GeoGebra 官方支持的等效命令（如 Line(P, l) 替代 ParallelLine(P, l)）\n4. 重新排列所有命令的顺序，确保每个对象在使用前已定义\n5. 生成后再次逐条检查：每条命令的语法、变量引用、依赖关系是否正确`
-        );
-    } else {
-        prompt = prompt.replace("{{error_feedback}}", "");
-    }
-
-    return prompt;
+    return DEFAULT_GEOGEBRA_COMMANDS_PROMPT
+        .replace("{{question_text}}", questionText)
+        .replace("{{analysis}}", analysisText || "（本题暂无解析，请根据题目内容自行分析后生成）")
+        .replace("{{error_feedback}}", errorFeedback);
 }
 
 /**

@@ -1,6 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult, AnalyzeImageInput } from "./types";
-import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraPrompt } from './prompts';
+import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraCommandsPrompt } from './prompts';
+import { extractJsonObject } from './json-extract';
 import { safeParseParsedQuestion } from './schema';
 import { getAppConfig } from '../config';
 import { getMathTagsFromDB, getTagsFromDB } from './tag-service';
@@ -366,52 +367,67 @@ export class GeminiProvider implements AIService {
         }
     }
 
-    async analyzeForGeogebra(questionText: string, answerText: string, analysis: string, previousErrors?: string): Promise<GeogebraAnalysisResult> {
-        const prompt = generateGeogebraPrompt(questionText, answerText, analysis, previousErrors);
-
-        logger.info({
-            provider: 'Gemini',
-            model: this.modelName,
-            questionLength: questionText.length,
-        }, 'GeoGebra Analysis Request');
-
+    /** GeoGebra 请求底座：发送提示词（可附题目图片）→ 提取 JSON 对象。空响应/非法 JSON 自动重试一次 */
+    private async geogebraRequest(prompt: string, images?: AnalyzeImageInput[]): Promise<Record<string, unknown>> {
         try {
-            const response = await this.retryOperation(() => this.ai.models.generateContent({
-                model: this.modelName,
-                contents: prompt
-            }));
+            let lastError: Error | null = null;
+            for (let attempt = 1; attempt <= 2; attempt++) {
+                const response = await this.retryOperation(() => this.ai.models.generateContent({
+                    model: this.modelName,
+                    contents: images && images.length > 0
+                        ? [{ text: prompt }, ...images.map(img => ({
+                            inlineData: { data: img.base64, mimeType: img.mimeType || 'image/jpeg' }
+                        }))]
+                        : prompt
+                }));
 
-            const text = response.text || '';
-            logger.debug({ rawResponse: text }, 'GeoGebra AI raw response');
+                const text = response.text || '';
+                // 记录模型返回的完整结果，与 GeoGebra prompt sent 日志对照排查
+                logger.info({ result: text, attempt }, 'GeoGebra prompt result');
 
-            if (!text) throw new Error("Empty response from AI");
+                if (!text) {
+                    // 模型偶发返回空内容，重试一次
+                    lastError = new Error("Empty response from AI");
+                    continue;
+                }
 
-            // Extract JSON from response (handle possible markdown code blocks)
-            let jsonStr = text.trim();
-            const jsonMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
-            if (jsonMatch) {
-                jsonStr = jsonMatch[1].trim();
+                const parsed = extractJsonObject(text);
+                if (!parsed) {
+                    lastError = new Error("AI_RESPONSE_INVALID: GeoGebra 响应不是合法 JSON");
+                    continue;
+                }
+                return parsed;
             }
-
-            // Try to find JSON object
-            const objStart = jsonStr.indexOf('{');
-            const objEnd = jsonStr.lastIndexOf('}');
-            if (objStart !== -1 && objEnd !== -1) {
-                jsonStr = jsonStr.substring(objStart, objEnd + 1);
-            }
-
-            const parsed = JSON.parse(jsonStr);
-
-            return {
-                suitable: Boolean(parsed.suitable),
-                commands: Array.isArray(parsed.commands) ? parsed.commands : [],
-                description: parsed.description || "",
-            };
+            throw lastError ?? new Error("Empty response from AI");
         } catch (error) {
             logger.error({ error, stack: error instanceof Error ? error.stack : undefined }, 'Error during GeoGebra analysis');
             this.handleError(error);
             throw error;
         }
+    }
+
+    async generateCommandsFromAnalysis(questionText: string, analysisText: string, previousErrors?: string, images?: AnalyzeImageInput[]): Promise<GeogebraAnalysisResult> {
+        const prompt = generateGeogebraCommandsPrompt(questionText, analysisText, previousErrors);
+
+        logger.info({
+            provider: 'Gemini',
+            model: this.modelName,
+            questionLength: questionText.length,
+            imageCount: images?.length || 0,
+        }, 'GeoGebra commands request');
+
+        // 记录发送给模型的完整提示词，便于排查生成质量问题
+        logger.info({ prompt }, 'GeoGebra prompt sent');
+
+        const parsed = await this.geogebraRequest(prompt, images);
+
+        return {
+            suitable: Boolean(parsed.suitable),
+            commands: Array.isArray(parsed.commands)
+                ? parsed.commands.filter((c): c is string => typeof c === 'string' && c.trim() !== "")
+                : [],
+            description: typeof parsed.description === 'string' ? parsed.description : "",
+        };
     }
 
     private handleError(error: unknown) {

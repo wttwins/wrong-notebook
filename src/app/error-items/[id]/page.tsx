@@ -20,7 +20,6 @@ import { UserProfile, Notebook } from "@/types/api";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import { getMistakeStatusLabel, normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { NotebookSelector } from "@/components/notebook-selector";
-import { GeogebraDemo } from "@/components/geogebra-demo";
 
 interface KnowledgeTag {
     id: string;
@@ -51,6 +50,7 @@ interface ErrorItemDetail {
     gradeSemester?: string | null;
     paperLevel?: string | null;
     geogebraCommands?: string | null;
+    geogebraParts?: string | null;
 }
 
 export default function ErrorDetailPage() {
@@ -75,8 +75,6 @@ export default function ErrorDetailPage() {
 
     const [educationStage, setEducationStage] = useState<string | undefined>(undefined);
 
-    const [isAnalyzingGeogebra, setIsAnalyzingGeogebra] = useState(false);
-    const [geogebraError, setGeogebraError] = useState<string | null>(null);
     const [showQuestionImage, setShowQuestionImage] = useState(false);
     const [showReferenceImage, setShowReferenceImage] = useState(false);
     const [showOwnImage, setShowOwnImage] = useState(false);
@@ -143,43 +141,6 @@ export default function ErrorDetailPage() {
     };
 
     const imagesDirty = item ? displayImages.join('|') !== getOriginalImages(item).join('|') : false;
-
-    const handleAnalyzeGeogebra = async () => {
-        if (!item) return;
-        setIsAnalyzingGeogebra(true);
-        setGeogebraError(null);
-        try {
-            const result = await apiClient.post<{
-                suitable: boolean;
-                commands: string[];
-                description: string;
-            }>(`/api/error-items/${item.id}/geogebra`, {});
-
-            if (result.suitable && result.commands.length > 0) {
-                setItem({ ...item, geogebraCommands: JSON.stringify(result.commands) });
-            } else {
-                setGeogebraError(result.description || "该题目不适合用 GeoGebra 演示");
-            }
-        } catch (error: any) {
-            console.error("GeoGebra analysis failed:", error);
-            const msg = error?.data?.message || error?.message || "";
-            if (msg.includes("AI_AUTH_ERROR")) {
-                setGeogebraError("AI 认证失败，请检查设置");
-            } else if (msg.includes("AI_CONNECTION")) {
-                setGeogebraError("AI 连接失败，请检查网络");
-            } else {
-                setGeogebraError("分析失败，请稍后重试");
-            }
-        } finally {
-            setIsAnalyzingGeogebra(false);
-        }
-    };
-
-    const handleSaveGeogebraCommands = async (commands: string) => {
-        if (!item) return;
-        await apiClient.put(`/api/error-items/${item.id}`, { geogebraCommands: commands });
-        setItem({ ...item, geogebraCommands: commands });
-    };
 
     const toggleMastery = async () => {
         if (!item) return;
@@ -641,11 +602,24 @@ export default function ErrorDetailPage() {
                 </div>
 
                 <div className="space-y-6">
-                    {item.geogebraCommands ? (
-                        <GeogebraDemo commands={item.geogebraCommands} height={700} showToolBar={true} showAlgebraInput={false} showMenuBar={false} onRegenerate={handleAnalyzeGeogebra} onSaveCommands={handleSaveGeogebraCommands} />
-                    ) : (
-                        <div className="rounded-lg border border-dashed p-4"><div className="flex items-center justify-between"><div className="flex items-center gap-2 text-sm text-muted-foreground"><Box className="h-4 w-4 md:h-6 md:w-6" /><span>GeoGebra 动态演示</span></div><Button variant="outline" size="sm" onClick={() => handleAnalyzeGeogebra()} disabled={isAnalyzingGeogebra}>{isAnalyzingGeogebra ? <><Loader2 className="mr-2 h-4 w-4 md:h-6 md:w-6 animate-spin" />AI 分析中...</> : <><Box className="mr-2 h-4 w-4 md:h-6 md:w-6" />生成演示</>}</Button></div>{geogebraError && <p className="text-xs text-muted-foreground mt-2">{geogebraError}</p>}<p className="text-xs text-muted-foreground mt-2">AI 将判断本题是否可以用 GeoGebra 进行动态演示，如适合则自动生成交互式图形</p></div>
-                    )}
+                    <Link href={`/error-items/${item.id}/geogebra`} className="block">
+                        <div className="rounded-lg border border-dashed p-4 hover:bg-muted/40 transition-colors">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                    <Box className="h-4 w-4 md:h-6 md:w-6" />
+                                    <span>{t.geogebra?.title || "GeoGebra 动态演示"}</span>
+                                </div>
+                                <Button variant="outline" size="sm">
+                                    <Box className="mr-2 h-4 w-4 md:h-6 md:w-6" />{t.geogebra?.generate || "生成 GGB 命令"}
+                                </Button>
+                            </div>
+                            <p className="text-xs text-muted-foreground mt-2">
+                                {item.geogebraParts || item.geogebraCommands
+                                    ? "本题已保存 GeoGebra 演示，点击进入子页面查看与调整"
+                                    : "AI 将先解析题目并判断能否动态演示，适合时生成构造步骤与交互式图形"}
+                            </p>
+                        </div>
+                    </Link>
 
                     <Card><CardHeader><div className="flex justify-between items-center"><CardTitle>{t.detail.yourNotes}</CardTitle>{!isEditingNotes && <Button variant="ghost" size="sm" onClick={startEditingNotes}><Edit className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.detail.editNotes || "Edit"}</Button>}</div></CardHeader><CardContent>{isEditingNotes ? (<div className="space-y-3"><Textarea value={notesInput} onChange={e => setNotesInput(e.target.value)} placeholder={t.detail.notesPlaceholder || "Enter your notes..."} rows={5} className="w-full" /><div className="flex gap-2"><Button size="sm" onClick={saveNotes}><Save className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.common.save || "Save"}</Button><Button size="sm" variant="outline" onClick={cancelEditingNotes}><X className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.common.cancel || "Cancel"}</Button></div></div>) : <div className="whitespace-pre-wrap">{item.userNotes ? <p className="text-foreground">{item.userNotes}</p> : <p className="text-muted-foreground italic">{t.detail.noNotes}</p>}</div>}</CardContent></Card>
                 </div>

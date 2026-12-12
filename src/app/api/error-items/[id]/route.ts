@@ -75,7 +75,7 @@ export async function PUT(
         }
 
         const body = await req.json();
-        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId,  wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, originalImages } = body;
+        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId,  wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, geogebraSteps, geogebraParts, originalImages } = body;
 
         const errorItem = await prisma.errorItem.findUnique({
             where: { id },
@@ -116,6 +116,13 @@ export async function PUT(
             );
         }
         if (geogebraCommands !== undefined) updateData.geogebraCommands = geogebraCommands || null;
+        if (geogebraSteps !== undefined) updateData.geogebraSteps = geogebraSteps || null;
+        // 多小问数据：服务端轻校验结构后再入库
+        if (geogebraParts !== undefined) {
+            const { parseGeogebraParts, serializeGeogebraParts } = await import("@/lib/geogebra-utils");
+            const parsed = typeof geogebraParts === 'string' ? parseGeogebraParts(geogebraParts) : [];
+            updateData.geogebraParts = serializeGeogebraParts(parsed);
+        }
 
         // 原图更新（详情页旋转保存）：originalImages 数组覆盖写，originalImageUrl 同步为第一张
         if (originalImages !== undefined) {

@@ -1,0 +1,97 @@
+"use client";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Loader2, Wand2 } from "lucide-react";
+import { MarkdownRenderer } from "@/components/markdown-renderer";
+import { GeogebraDemo } from "@/components/geogebra-demo";
+
+type GeoStrings = typeof import("@/lib/translations").translations.en.geogebra;
+
+/** 单个小问的完整编辑状态（页面层维护，本组件纯受控展示） */
+export interface PartState {
+    key: string;
+    label: string;
+    /** 小问文本（为空时生成回退题面全文） */
+    question: string;
+    commands: string;
+    description: string;
+    /** 解析结果（旧数据自动保存的 GeoGebra 解析；为空时显示题目原始解析） */
+    analysisText: string | null;
+    generating: boolean;
+    error: string | null;
+}
+
+interface PartEditorProps {
+    part: PartState;
+    strings: GeoStrings;
+    /** 题目原始解析（录入时 AI 生成），无小问专属解析时显示 */
+    fallbackAnalysis: string;
+    onUpdate: (key: string, patch: Partial<PartState>) => void;
+    onGenerate: (key: string, previousErrors?: string) => void;
+}
+
+/**
+ * 单个小问的编辑面板：小问文本 → 生成命令 → 绘图。
+ * 解析直接使用题目已有解析，无需重新解析。
+ */
+export function PartEditor({ part, strings: g, fallbackAnalysis, onUpdate, onGenerate }: PartEditorProps) {
+    const analysisText = part.analysisText || fallbackAnalysis;
+
+    return (
+        <div className="space-y-3">
+            {/* 小问标题（自定义，标签页同步显示） */}
+            <Input
+                value={part.label}
+                onChange={(e) => onUpdate(part.key, { label: e.target.value })}
+                placeholder={g.partTitlePlaceholder || "小问标题（如：第3小问(变速问题)）"}
+                className="text-sm"
+            />
+
+            {/* 小问文本 + 生成按钮 */}
+            <div className="flex gap-2">
+                <Textarea
+                    value={part.question}
+                    onChange={(e) => onUpdate(part.key, { question: e.target.value })}
+                    rows={2}
+                    placeholder={g.partQuestionPlaceholder || "输入小问文本（留空则为整道题生成）"}
+                    className="flex-1 text-sm"
+                />
+                <Button size="sm" onClick={() => onGenerate(part.key)} className="gap-1 shrink-0 self-start">
+                    {part.generating
+                        ? <Loader2 className="h-4 w-4 animate-spin" />
+                        : <Wand2 className="h-4 w-4" />}
+                    {part.generating ? g.generating : g.generate}
+                </Button>
+            </div>
+            {part.error && <p className="text-sm text-destructive">{part.error}</p>}
+
+            {/* 解析（直接使用题目已有解析，不重新解析） */}
+            <div className="rounded-md border bg-muted/30 p-3">
+                <p className="text-xs text-muted-foreground mb-2">{g.analysisTitle}</p>
+                <div className="max-h-[420px] overflow-y-auto">
+                    {analysisText
+                        ? <MarkdownRenderer content={analysisText} />
+                        : <p className="text-sm text-muted-foreground">{g.noAnalysis}</p>}
+                </div>
+            </div>
+
+            {/* 绘图区（仅本小问已生成命令时渲染） */}
+            {part.commands ? (
+                <>
+                    {part.description && <p className="text-sm text-muted-foreground">{part.description}</p>}
+                    <GeogebraDemo
+                        commands={part.commands}
+                        height={620}
+                        showToolBar={true}
+                    />
+                </>
+            ) : (
+                <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                    {g.stepsEmpty}
+                </div>
+            )}
+        </div>
+    );
+}

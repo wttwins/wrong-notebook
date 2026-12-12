@@ -98,7 +98,9 @@ model ErrorItem {
   mistakeAnalysis  String? // Analysis of why the wrong answer happened
   mistakeStatus    String? // not_attempted, wrong_attempt, unknown
   knowledgePoints  String? // [DEPRECATED] JSON string - kept for migration only
-  geogebraCommands String? // GeoGebra commands for interactive demo (JSON or newline-separated)
+  geogebraCommands String? // GeoGebra commands for interactive demo (JSON or newline-separated) [旧字段，仅旧数据回退读取]
+  geogebraSteps    String? // GeoGebra 构造步骤（换行分隔），AI 第一步生成、用户可编辑 [旧字段，仅旧数据回退读取]
+  geogebraParts    String? // 多小问 GeoGebra 数据：JSON 数组 [{label, question, steps, commands}]
 
   // New: many-to-many relation with KnowledgeTag
   tags KnowledgeTag[]
