@@ -457,7 +457,7 @@ export function GeogebraDemo({
                     showToolBar,
                     showAlgebraInput,
                     showMenuBar,
-                    showResetIcon: true,
+                    showResetIcon: false,
                     enableRightClick: true,
                     enableShiftDragZoom: true,
                     language: "zh",

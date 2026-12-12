@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
     Dialog,
     DialogContent,
@@ -32,18 +32,19 @@ interface RetryErrorDialogProps {
  */
 export function RetryErrorDialog({ open, initialErrors, strings: g, onSubmit, onCancel }: RetryErrorDialogProps) {
     const [errorText, setErrorText] = useState(initialErrors);
-
-    // 每次打开时重置为最新失败命令
-    useEffect(() => {
+    // 每次打开时重置为最新失败命令（渲染期调整 state，替代 effect 避免级联渲染）
+    const [prevOpen, setPrevOpen] = useState(open);
+    if (open !== prevOpen) {
+        setPrevOpen(open);
         if (open) setErrorText(initialErrors);
-    }, [open, initialErrors]);
+    }
 
     if (!open) return null;
 
     return (
         <Dialog open={open} onOpenChange={(next) => { if (!next) onCancel(); }}>
-            <DialogContent className="sm:max-w-lg">
-                <DialogHeader>
+            <DialogContent className="sm:max-w-lg max-h-[75vh] flex flex-col gap-4 overflow-hidden">
+                <DialogHeader className="shrink-0">
                     <DialogTitle>{g.retryDialogTitle || "补充错误信息"}</DialogTitle>
                     <DialogDescription>
                         {g.retryDialogDesc || "已预填执行失败的命令。可把页面上弹出的错误提示（如「未定义的变量P」）补充进来，AI 会一并分析修正。"}
@@ -53,10 +54,11 @@ export function RetryErrorDialog({ open, initialErrors, strings: g, onSubmit, on
                     value={errorText}
                     onChange={(e) => setErrorText(e.target.value)}
                     rows={8}
-                    className="font-mono text-xs"
+                    wrap="off"
+                    className="font-mono text-xs overflow-auto whitespace-pre flex-1 min-h-0"
                     placeholder={g.retryDialogPlaceholder || "粘贴或补充页面上弹出的错误信息…"}
                 />
-                <DialogFooter className="gap-2">
+                <DialogFooter className="shrink-0 gap-2">
                     <Button variant="outline" onClick={onCancel}>
                         {g.retryDialogCancel || "取消"}
                     </Button>
