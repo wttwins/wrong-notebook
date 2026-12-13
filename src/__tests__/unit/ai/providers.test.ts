@@ -69,6 +69,7 @@ vi.mock('@/lib/config', () => ({
 
 // Delayed import to ensure mocks are applied
 import { getAppConfig, getActiveOpenAIConfig } from '@/lib/config';
+import { getAIService } from '@/lib/ai';
 
 describe('AI Provider 初始化', () => {
     beforeEach(() => {
@@ -205,7 +206,7 @@ describe('AI Provider 初始化', () => {
             name: 'Test',
             apiKey: 'test-openai-key',
             baseUrl: 'https://api.openai.com/v1',
-            model: 'm1',
+            model: 'configured-model',
         };
 
         function mockOpenaiConfig() {
@@ -304,6 +305,39 @@ describe('AI Provider 初始化', () => {
 
             expect(prismaMocks.subject.findUnique).not.toHaveBeenCalled();
             expect((service as any).model).toBe('m1');
+        });
+
+        it('未配置候选列表时保留 OpenAI 实例模型', async () => {
+            mockOpenaiConfig();
+            vi.stubEnv('LLM_MODELS', '');
+
+            const service = await getAIService();
+
+            expect(Reflect.get(service, 'model')).toBe('configured-model');
+        });
+
+        it('错题本查询失败时使用候选列表默认模型', async () => {
+            mockOpenaiConfig();
+            vi.stubEnv('LLM_MODELS', 'm1,m2');
+            prismaMocks.subject.findUnique.mockRejectedValue(new Error('查询失败'));
+
+            const service = await getAIService('subject-1');
+
+            expect(Reflect.get(service, 'model')).toBe('m1');
+            expect(loggerMocks.warn).toHaveBeenCalled();
+        });
+
+        it.each([undefined, 'subject-1'])('Gemini 未选择模型时使用候选列表默认项（%s）', async (subjectId) => {
+            vi.mocked(getAppConfig).mockReturnValue({
+                aiProvider: 'gemini',
+                gemini: { apiKey: 'test-gemini-key', model: 'configured-model' },
+            } as ReturnType<typeof getAppConfig>);
+            vi.stubEnv('LLM_MODELS', 'm1,m2');
+            prismaMocks.subject.findUnique.mockResolvedValue({ llmModel: null });
+
+            const service = await getAIService(subjectId);
+
+            expect(Reflect.get(service, 'modelName')).toBe('m1');
         });
     });
 });

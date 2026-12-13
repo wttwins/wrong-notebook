@@ -67,7 +67,7 @@ free_port() {
     pids=$(lsof -t -i ":$PORT" 2>/dev/null | tr '\n' ' ' || true)
   fi
   if [ -z "$pids" ]; then
-    pids=$(ss -tlnp 2>/dev/null | grep ":$PORT " | grep -oP 'pid=\K[0-9]+' | sort -u | tr '\n' ' ')
+    pids=$(ss -tlnp 2>/dev/null | grep ":$PORT " | grep -oP 'pid=\K[0-9]+' | sort -u | tr '\n' ' ' || true)
   fi
   pids=$(echo "$pids" | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -u || true)
   if [ -n "$pids" ]; then
@@ -76,7 +76,7 @@ free_port() {
     sleep 2
     # 仍在监听则强杀
     local still
-    still=$(ss -tlnp 2>/dev/null | grep ":$PORT " | grep -oP 'pid=\K[0-9]+' | sort -u | tr '\n' ' ')
+    still=$(ss -tlnp 2>/dev/null | grep ":$PORT " | grep -oP 'pid=\K[0-9]+' | sort -u | tr '\n' ' ' || true)
     if [ -n "$still" ]; then
       echo "[serve.sh] 未退出，强制停止: $(echo $still)"
       kill -9 $still 2>/dev/null || true

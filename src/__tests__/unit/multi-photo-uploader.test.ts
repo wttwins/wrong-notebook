@@ -58,7 +58,7 @@ describe('photo-queue', () => {
     it('重置后清空全部状态', () => {
         let q: PhotoQueue = enqueuePhotos(createPhotoQueue(), [file('a.jpg')]);
         q = completeCurrent(q, file('crop-a.jpg'));
-        q = resetQueue(q);
+        q = resetQueue();
         expect(q.pending).toHaveLength(0);
         expect(q.cropped).toHaveLength(0);
         expect(isQueueFinished(q)).toBe(false);
