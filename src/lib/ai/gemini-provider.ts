@@ -36,7 +36,7 @@ export class GeminiProvider implements AIService {
             } : undefined
         });
 
-        this.modelName = config?.model || 'gemini-2.0-flash';
+        this.modelName = config?.model || 'gemini-3.6-flash';
         this.baseUrl = baseUrl || 'https://generativelanguage.googleapis.com';
 
         logger.info({
