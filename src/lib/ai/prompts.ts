@@ -104,12 +104,27 @@ export interface PromptOptions {
     tags: string[];
   }[];
   customTemplate?: string; // Custom template to override default
+  /**
+   * 本次分析的图片数量；大于 1 时提示词附加多图合并说明
+   */
+  imageCount?: number;
   // Pre-fetched tags from database (optional, per subject)
   prefetchedMathTags?: string[];
   prefetchedPhysicsTags?: string[];
   prefetchedChemistryTags?: string[];
   prefetchedBiologyTags?: string[];
   prefetchedEnglishTags?: string[];
+}
+
+/**
+ * 多图场景（一道题由多张照片按顺序拍摄组成）的合并说明
+ */
+export function generateMultiImageInstruction(imageCount: number): string {
+  return `【多张照片说明 (MULTI-IMAGE NOTICE)】
+本次任务提供 ${imageCount} 张照片。这 ${imageCount} 张照片按拍摄顺序属于**同一道题**：
+- 照片顺序即题目内容顺序，前一张末尾与后一张开头是连续内容，请按顺序合并理解为完整题目；
+- 若表格、图形或公式跨图，必须跨图拼接还原，不要把不同照片当作不同题目；
+- 解析（question_text、answer_text 等）必须基于合并后的完整题目输出。`;
 }
 
 export const MATH_RENDERING_INSTRUCTIONS = String.raw`【公式输出约定 MATH_RENDERING_CONTRACT】
@@ -421,12 +436,18 @@ ${englishTagsString}`;
 
   const template = options?.customTemplate || DEFAULT_ANALYZE_TEMPLATE;
 
-  return replaceVariables(template, {
+  const basePrompt = replaceVariables(template, {
     language_instruction: langInstruction,
     knowledge_points_list: tagsSection,
     grade_instruction: generateGradeInstruction(gradeSemester),
     provider_hints: options?.providerHints || ''
   }).trim() + '\n\n' + MATH_RENDERING_INSTRUCTIONS;
+
+  const multiImageInstruction = options?.imageCount && options.imageCount > 1
+    ? '\n\n' + generateMultiImageInstruction(options.imageCount)
+    : '';
+
+  return basePrompt + multiImageInstruction;
 }
 
 /**
@@ -525,42 +546,10 @@ export const DEFAULT_REANSWER_TEMPLATE = `【角色与核心任务 (ROLE AND COR
 {{provider_hints}}`;
 
 /**
- * GeoGebra 动态演示生成提示词
- * 用于判断题目是否可以用 GeoGebra 演示，以及生成对应的 GeoGebra 命令
+ * GeoGebra 动态演示提示词
+ * 基于题目与已有解析结果，直接生成 GeoGebra 命令（构造顺序由 AI 自行设计）
  */
-export const DEFAULT_GEOGEBRA_PROMPT = `【角色与核心任务 (ROLE AND CORE TASK)】
-你是一位专业的 GeoGebra 数学可视化专家。你的任务是分析一道数学题目，判断它是否适合用 GeoGebra 进行动态可视化演示。如果适合，生成可以直接在 GeoGebra 中执行的命令。
-
-【题目内容 (QUESTION)】
-{{question_text}}
-
-【答案内容 (ANSWER)】
-{{answer_text}}
-
-【解析内容 (ANALYSIS)】
-{{analysis}}
-
-{{error_feedback}}
-
-【判断标准 (SUITABILITY CRITERIA)】
-适合用 GeoGebra 演示的题目类型：
-1. **函数与图像**：一次函数、二次函数、反比例函数、指数函数、对数函数、三角函数等
-2. **几何图形**：三角形、四边形、圆、直线关系（平行、垂直）、角度
-3. **解析几何**：直线方程、圆的方程、椭圆、双曲线、抛物线
-4. **向量**：向量运算、向量的几何表示
-5. **概率统计**：数据分布图、正态分布曲线
-6. **不等式**：线性规划、可行域
-7. **立体几何**（部分可演示）：截面、展开图
-
-不适合用 GeoGebra 演示的题目类型：
-1. 纯文字推理题、证明题（无图形元素）
-2. 纯计算题（如解方程、化简表达式）
-3. 概念辨析题、选择题（无几何内容）
-4. 英语、语文、历史等非理科题目
-5. 概率计算（无图形意义的）
-6. 数列通项公式推导（无图形意义的）
-
-【GeoGebra 命令规范 (COMMAND SYNTAX)】
+const GEOGEBRA_COMMAND_SYNTAX = `【GeoGebra 命令规范 (COMMAND SYNTAX)】
 如果适合演示，生成 GeoGebra 命令数组。每条命令一行，支持以下类型：
 
 **GeoGebra 绘图命令（通过 evalCommand 执行）：**
@@ -577,7 +566,7 @@ export const DEFAULT_GEOGEBRA_PROMPT = `【角色与核心任务 (ROLE AND CORE 
 - 平行线：ParallelLine(P, l)
 - 角度：Angle(A, B, C)
 - 文本：Text("说明文字", (x, y))
-- 滑动条：a = Slider(-5, 5, 0.1)
+- 滑动条：a = Slider(-5, 5, 0.1)，需要动画时用第 4 参数设速度：a = Slider(-5, 5, 0.1, 1)
 - 轨迹：Locus(P, Q)
 - 反射：Reflect(A, l)
 - 平移：Translate(A, v)
@@ -594,60 +583,83 @@ export const DEFAULT_GEOGEBRA_PROMPT = `【角色与核心任务 (ROLE AND CORE 
 - setPointStyle("对象名", 4)  -- 点样式 (3-8)
 - setLabelVisible("对象名", true)  -- 显示/隐藏标签
 - setCaption("对象名", "LaTeX标签")  -- 设置标签文本
-- setFilling("对象名", 0.3)  -- 设置填充透明度 (0-1)
+- setFilling("对象名", 0.3)  -- 设置填充透明度 (0-1)`;
+
+export const DEFAULT_GEOGEBRA_COMMANDS_PROMPT = `【角色与核心任务 (ROLE AND CORE TASK)】
+你是一位专业的 GeoGebra 命令生成专家。题目已经完成解析，请根据题目内容与解析结果，自行设计图形构造顺序，生成可以直接在 GeoGebra 中执行的命令。
+
+【题目内容 (QUESTION)】
+{{question_text}}
+
+{{error_feedback}}
+
+【解析内容 (ANALYSIS)】
+{{analysis}}
+
+【题目图片 (QUESTION IMAGES)】
+若本次请求附带题目原图，请结合图片中的图形、几何关系、函数图像等视觉信息设计构造。
+
+【构造设计要求 (CONSTRUCTION DESIGN)】
+- 从解析中提取需要可视化的对象（函数、几何图形、动点、轨迹等），按依赖顺序自行安排构造步骤
+- 涉及运动/变化过程的题目，用滑动条 (Slider) 配合 If/动画命令演示
+- 若题目包含多个小问，当前只为【题目内容】中给出的小问生成图形
+
+${GEOGEBRA_COMMAND_SYNTAX}
 
 【输出格式 (OUTPUT FORMAT)】
 你的响应必须**只有以下 JSON 格式**，不要包含其他任何文字：
 
-如果题目**适合**用 GeoGebra 演示：
+适合演示：
 {"suitable": true, "commands": ["命令1", "命令2", "命令3", ...], "description": "简要说明演示内容"}
 
-如果题目**不适合**用 GeoGebra 演示：
+不适合演示：
 {"suitable": false, "commands": [], "description": "不适合原因简述"}
 
 【!!! 关键约束 (CRITICAL RULES) !!!】
 1. 输出必须是合法的 JSON，不要添加 markdown 代码块标记
 2. commands 数组中的每条命令必须是 GeoGebra 可直接执行的语法
-3. setCoordSystem 应根据题目内容合理设置坐标范围
-4. 所有图形对象应设置合适的颜色和样式以便于观察
-5. 确保坐标范围能让所有关键图形和交点清晰可见
-6. description 用简体中文
-7. 如果题目涉及参数讨论（如讨论 a 的取值范围），用滑动条 (Slider) 展示参数变化效果
-8. 对于函数题，应画出函数图像并标注关键点（交点、顶点、渐近线等）
-9. 【!!! 命令语法检查 (COMMAND SYNTAX CHECK) !!!】在生成命令后，必须逐条检查以下内容：
+3. **每条命令必须独立一条，严禁用分号把多条命令连在一条里**——整段同时解析会导致"未定义变量"（前面的定义尚未生效）
+4. setCoordSystem 应根据题目内容合理设置坐标范围
+5. 所有图形对象应设置合适的颜色和样式以便于观察
+6. 确保坐标范围能让所有关键图形和交点清晰可见
+7. description 用简体中文
+8. 如果题目涉及参数讨论（如讨论 a 的取值范围），用滑动条 (Slider) 展示参数变化效果
+9. 对于函数题，应画出函数图像并标注关键点（交点、顶点、渐近线等）
+10. 【!!! 命令语法检查 (COMMAND SYNTAX CHECK) !!!】在生成命令后，必须逐条检查以下内容：
    a. 每个变量在使用前必须已被定义（例如如果使用 F = Intersect(f, g)，则 f 和 g 必须在之前已定义）
    b. 所有命令名称必须是 GeoGebra 官方支持的指令（如平行线用 Line(P, l) 而非 ParallelLine(P, l)）
    c. 命令顺序必须合理：先定义基础对象（点、线、函数），再定义派生对象（交点、轨迹、变换）
    d. 每个命令的语法必须正确（参数数量、类型、顺序与 GeoGebra 官方文档一致）
    e. 如果使用了循环或条件语句，确保语法正确
-   f. 坐标轴范围 (setCoordSystem) 必须在所有绘图命令之前设置`;
+   f. 坐标轴范围 (setCoordSystem) 必须在所有绘图命令之前设置
+   g. 严禁发明不存在的指令——指令名必须逐字正确。常见错误对照：平行线是 Line(P, l)（无 ParallelLine）；垂线是 PerpendicularLine(P, l)（无 VerticalLine）；中点是 Midpoint(A, B)（无 MidPoint）；线段是 Segment(A, B)（无 SegmentLine）；距离是 Distance(P, Q)（无 Dist）；**不存在 SetAnimationSpeed 指令**（它是 JS API 方法名）——动画速度用 Slider 第 4 参数 Slider(min, max, increment, speed)，启动动画用 StartAnimation() 或 SetAnimating(t, true)
+   h. 对象名只允许英文字母（可带数字），禁止用中文命名对象（中文内容只允许出现在 Text("...") 中）；**函数定义名必须是单个字母**（如 f(x) = x^2、g(t) = 2t+1——GeoGebra 不支持多字母函数名，fx(s) = ... 会报"未知的指令"）；**函数自变量不要与已定义的对象重名**（若已有滑动条 s，不要写 f(s) = ...，自变量统一用 x 最稳妥：f(x) = ...）；多个函数用 f、g、h 等不同字母区分；取点的坐标分量用内置函数 x(P)、y(P)——**不存在 Fx/Fy 指令**
+   i. If() 条件命令各分支的返回类型必须一致（同为坐标点或同为数值），条件用 t<=3 形式，多重条件嵌套写 If(t<=3, 值1, If(t<=5, 值2, 值3))`;
+
+const GEOGEBRA_ERROR_FIX_RULES = `【错误修正要求 (ERROR FIX RULES)】
+请严格按以下步骤修正：
+1. 检查每条失败命令，确认是语法错误、变量未定义还是命令名称错误
+2. 如果是"未定义变量X"，在命令之前添加定义该变量的命令，或调整命令顺序
+3. 如果是"未知的指令"，替换为 GeoGebra 官方支持的等效命令（如 Line(P, l) 替代 ParallelLine(P, l)）
+4. 重新排列所有命令的顺序，确保每个对象在使用前已定义
+5. 生成后再次逐条检查：每条命令的语法、变量引用、依赖关系是否正确`;
 
 /**
- * 生成 GeoGebra 分析提示词
+ * 生成 GeoGebra 命令提示词（基于题目与已有解析直接生成）
  */
-export function generateGeogebraPrompt(
+export function generateGeogebraCommandsPrompt(
     questionText: string,
-    answerText: string,
-    analysis: string,
+    analysisText: string,
     previousErrors?: string
 ): string {
-    let prompt = DEFAULT_GEOGEBRA_PROMPT.replace(
-        "{{question_text}}",
-        questionText
-    )
-        .replace("{{answer_text}}", answerText)
-        .replace("{{analysis}}", analysis);
+    const errorFeedback = previousErrors?.trim()
+        ? `【上次执行错误 (PREVIOUS ERRORS)】\n上次生成的 GeoGebra 命令执行时出现了以下错误，请分析错误原因并在这次生成中修正：\n${previousErrors.trim()}\n\n${GEOGEBRA_ERROR_FIX_RULES}\n`
+        : "";
 
-    if (previousErrors?.trim()) {
-        prompt = prompt.replace(
-            "{{error_feedback}}",
-            `【上次执行错误 (PREVIOUS ERRORS)】\n上次生成的 GeoGebra 命令执行时出现了以下错误，请分析错误原因并在这次生成中修正：\n${previousErrors}\n\n【错误修正要求 (ERROR FIX RULES)】\n请严格按以下步骤修正：\n1. 检查每条失败命令，确认是语法错误、变量未定义还是命令名称错误\n2. 如果是"未定义变量X"，在命令之前添加定义该变量的命令，或调整命令顺序\n3. 如果是"未知的指令"，替换为 GeoGebra 官方支持的等效命令（如 Line(P, l) 替代 ParallelLine(P, l)）\n4. 重新排列所有命令的顺序，确保每个对象在使用前已定义\n5. 生成后再次逐条检查：每条命令的语法、变量引用、依赖关系是否正确`
-        );
-    } else {
-        prompt = prompt.replace("{{error_feedback}}", "");
-    }
-
-    return prompt;
+    return DEFAULT_GEOGEBRA_COMMANDS_PROMPT
+        .replace("{{question_text}}", questionText)
+        .replace("{{analysis}}", analysisText || "（本题暂无解析，请根据题目内容自行分析后生成）")
+        .replace("{{error_feedback}}", errorFeedback);
 }
 
 /**

@@ -1,4 +1,31 @@
 /**
+ * 将图片（data URL 或 object URL）按 90° 步进旋转并重编码为 JPEG data URL。
+ * 只在 90° 倍数下使用，无像素插值损失（仅一次 JPEG 重编码）。
+ * 供裁剪器与详情页"旋转并保存原图"共用。
+ */
+export async function rotateImageDataUrl(src: string, degrees: number): Promise<string> {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = src;
+    });
+
+    const rad = (degrees * Math.PI) / 180;
+    const swap = Math.abs(degrees) % 180 === 90;
+    const canvas = document.createElement("canvas");
+    canvas.width = swap ? img.naturalHeight : img.naturalWidth;
+    canvas.height = swap ? img.naturalWidth : img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas is empty");
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(rad);
+    ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+
+    return canvas.toDataURL("image/jpeg", 0.95);
+}
+
+/**
  * 压缩图片文件
  * @param file 原始图片文件
  * @param maxSizeMB 最大文件大小（MB），默认 1MB

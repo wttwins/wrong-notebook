@@ -3,7 +3,7 @@
   "version": "1.9.1",
   "private": true,
   "scripts": {
-    "dev": "next dev -H 0.0.0.0",
+    "dev": "next dev -H 0.0.0.0 -p 3999",
     "build": "next build",
     "start": "next start",
     "lint": "eslint src",

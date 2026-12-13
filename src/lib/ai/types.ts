@@ -23,11 +23,40 @@ export interface GeogebraAnalysisResult {
     description: string;
 }
 
+/**
+ * GeoGebra 第一步：题目解析与可行性评估结果
+ */
+export interface GeogebraStepAnalysisResult {
+    /** 是否为数学/物理题 */
+    isMathPhysics: boolean;
+    /** 是否适合 GeoGebra 动态演示 */
+    suitable: boolean;
+    /** 判断理由（不适合时为拒绝原因） */
+    reason: string;
+    /** 题目解析文本（Markdown） */
+    analysisText: string;
+    /** 构造步骤，每步一项 */
+    steps: string[];
+}
+
+/**
+ * 一次分析请求中的单张图片输入
+ */
+export interface AnalyzeImageInput {
+    /** 裸 base64 数据（不含 data: 前缀） */
+    base64: string;
+    mimeType?: string;
+}
+
 export interface AIService {
     analyzeImage(imageBase64: string, mimeType?: string, language?: 'zh' | 'en', grade?: 7 | 8 | 9 | 10 | 11 | 12 | null, subject?: string | null, gradeSemester?: string | null): Promise<ParsedQuestionFromSchema>;
+    /**
+     * 多图分析：多张照片按顺序属于同一道题，由 AI 合并理解
+     */
+    analyzeImages(images: AnalyzeImageInput[], language?: 'zh' | 'en', grade?: 7 | 8 | 9 | 10 | 11 | 12 | null, subject?: string | null, gradeSemester?: string | null): Promise<ParsedQuestionFromSchema>;
     generateSimilarQuestion(originalQuestion: string, knowledgePoints: string[], language?: 'zh' | 'en', difficulty?: DifficultyLevel, gradeSemester?: string | null): Promise<ParsedQuestionFromSchema>;
-    reanswerQuestion(questionText: string, language?: 'zh' | 'en', subject?: string | null, imageBase64?: string, gradeSemester?: string | null): Promise<ReanswerQuestionResult>;
-    analyzeForGeogebra(questionText: string, answerText: string, analysis: string, previousErrors?: string): Promise<GeogebraAnalysisResult>;
+    reanswerQuestion(questionText: string, language?: 'zh' | 'en', subject?: string | null, images?: AnalyzeImageInput[], gradeSemester?: string | null): Promise<ReanswerQuestionResult>;
+    generateCommandsFromAnalysis(questionText: string, analysisText: string, previousErrors?: string, images?: AnalyzeImageInput[]): Promise<GeogebraAnalysisResult>;
 }
 
 export interface AIConfig {

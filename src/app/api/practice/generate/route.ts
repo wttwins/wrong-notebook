@@ -51,7 +51,7 @@ export async function POST(req: Request) {
             tags = [];
         }
 
-        const aiService = getAIService();
+        const aiService = await getAIService(errorItemWithSubject.subjectId ?? undefined);
         const similarQuestion = await aiService.generateSimilarQuestion(
             errorItemWithSubject.questionText || "",
             tags,

@@ -11,7 +11,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(url: string, options: RequestOptions = {}): Promise<T> {
-    const { params, headers, timeout = 60000, ...rest } = options;
+    const { params, headers, timeout = 60000, signal: externalSignal, ...rest } = options;
 
     let finalUrl = url;
     if (params) {
@@ -26,6 +26,10 @@ async function request<T>(url: string, options: RequestOptions = {}): Promise<T>
     // 创建 AbortController 用于超时控制
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
+    // 合并外部取消信号与超时信号：任一触发都中止请求
+    const finalSignal = externalSignal
+        ? AbortSignal.any([controller.signal, externalSignal])
+        : controller.signal;
 
     try {
         const res = await fetch(finalUrl, {
@@ -33,7 +37,7 @@ async function request<T>(url: string, options: RequestOptions = {}): Promise<T>
                 ...defaultHeaders,
                 ...headers,
             },
-            signal: controller.signal,
+            signal: finalSignal,
             ...rest,
         });
         clearTimeout(timeoutId);

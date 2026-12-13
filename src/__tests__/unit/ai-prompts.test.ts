@@ -41,6 +41,19 @@ describe('AI Prompts', () => {
             expect(typeof prompt).toBe('string');
         });
 
+        it('多图时应包含多张照片合并说明', () => {
+            const prompt = generateAnalyzePrompt('zh', null, null, { imageCount: 3 });
+            expect(prompt).toContain('多张照片');
+            expect(prompt).toContain('按顺序');
+        });
+
+        it('单图或缺省时不应包含多图合并说明', () => {
+            const single = generateAnalyzePrompt('zh', null, null, { imageCount: 1 });
+            expect(single).not.toContain('多张照片');
+            const noOption = generateAnalyzePrompt('zh');
+            expect(noOption).not.toContain('多张照片');
+        });
+
         it('应该生成英文提示词', () => {
             const prompt = generateAnalyzePrompt('en');
             expect(prompt).toContain('English');

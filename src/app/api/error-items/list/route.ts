@@ -155,10 +155,17 @@ export async function GET(req: Request) {
             take: pageSize,
         });
 
+        // 列表瘦身：剥除 originalImages（多图 base64 很大），仅详情接口全量返回
+        // originalImageUrl 行为保持不变（列表页可能展示单图缩略）
+        const slimItems = errorItems.map(({ originalImages: _omitted, ...item }) => {
+            void _omitted;
+            return item;
+        });
+
         const totalPages = Math.ceil(total / pageSize);
 
         return NextResponse.json({
-            items: errorItems,
+            items: slimItems,
             total,
             page,
             pageSize,

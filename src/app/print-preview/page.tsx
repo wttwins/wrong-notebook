@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { BackButton } from "@/components/ui/back-button";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
+import { getOriginalImages } from "@/lib/error-item-images";
 import { apiClient } from "@/lib/api-client";
 import { ErrorItem, PaginatedResponse } from "@/types/api";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -259,13 +260,17 @@ function PrintPreviewContent() {
                                 </div>
                             ) : (
                                 item.originalImageUrl && (
-                                    <div className="mb-4">
-                                        <img
-                                            src={item.originalImageUrl}
-                                            alt={t.detail?.originalProblem || 'Question Image'}
-                                            className="h-auto border rounded"
-                                            style={{ maxWidth: `${imageScale}%` }}
-                                        />
+                                    <div className="mb-4 space-y-3">
+                                        {getOriginalImages(item).map((img, idx) => (
+                                            // eslint-disable-next-line @next/next/no-img-element
+                                            <img
+                                                key={idx}
+                                                src={img}
+                                                alt={`${t.detail?.originalProblem || 'Question Image'} ${idx + 1}`}
+                                                className="h-auto border rounded"
+                                                style={{ maxWidth: `${imageScale}%` }}
+                                            />
+                                        ))}
                                     </div>
                                 )
                             )}

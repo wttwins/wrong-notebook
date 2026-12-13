@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
     mockAIService: {
         reanswerQuestion: vi.fn(),
     },
+    mockGetAIService: vi.fn(),
+    mockSubjectFindUnique: vi.fn(),
     mockSession: {
         user: {
             email: 'user@example.com',
@@ -20,7 +22,16 @@ const mocks = vi.hoisted(() => ({
 
 // Mock AI service
 vi.mock('@/lib/ai', () => ({
-    getAIService: vi.fn(() => mocks.mockAIService),
+    getAIService: mocks.mockGetAIService,
+}));
+
+// Mock Prisma（按错题本覆盖模型时查 Subject.llmModel）
+vi.mock('@/lib/prisma', () => ({
+    prisma: {
+        subject: {
+            findUnique: mocks.mockSubjectFindUnique,
+        },
+    },
 }));
 
 // Mock next-auth
@@ -38,9 +49,56 @@ import { POST } from '@/app/api/reanswer/route';
 describe('/api/reanswer', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.mockGetAIService.mockReturnValue(mocks.mockAIService);
+        mocks.mockSubjectFindUnique.mockResolvedValue({ llmModel: null });
     });
 
     describe('POST /api/reanswer (重新回答问题)', () => {
+        it('body 带 subjectId 时应传给 getAIService（按错题本选模型）', async () => {
+            mocks.mockAIService.reanswerQuestion.mockResolvedValue({
+                answerText: 'x = 3',
+                analysis: '解析',
+                knowledgePoints: [],
+            });
+
+            const request = new Request('http://localhost/api/reanswer', {
+                method: 'POST',
+                body: JSON.stringify({
+                    questionText: '求解 x + 2 = 5',
+                    language: 'zh',
+                    subjectId: 'sub-1',
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+
+            expect(response.status).toBe(200);
+            expect(mocks.mockGetAIService).toHaveBeenCalledWith('sub-1');
+        });
+
+        it('不带 subjectId 时传 undefined 走默认模型', async () => {
+            mocks.mockAIService.reanswerQuestion.mockResolvedValue({
+                answerText: 'x = 3',
+                analysis: '解析',
+                knowledgePoints: [],
+            });
+
+            const request = new Request('http://localhost/api/reanswer', {
+                method: 'POST',
+                body: JSON.stringify({
+                    questionText: '求解 x + 2 = 5',
+                    language: 'zh',
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+
+            expect(response.status).toBe(200);
+            expect(mocks.mockGetAIService).toHaveBeenCalledWith(undefined);
+        });
+
         it('应该成功重新回答问题', async () => {
             const aiResult = {
                 answerText: 'x = 3',
@@ -120,13 +178,46 @@ describe('/api/reanswer', () => {
             const response = await POST(request);
 
             expect(response.status).toBe(200);
+            // 新契约：路由将 imageBase64 归一化为 AnalyzeImageInput[]（data URL 解析出 mimeType）
             expect(mocks.mockAIService.reanswerQuestion).toHaveBeenCalledWith(
                 expect.any(String),
                 'zh',
                 '数学',
-                imageBase64,
+                [{ mimeType: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCA...' }],
                 undefined
             );
+        });
+
+        it('应该支持 imagesBase64 多图数组（按顺序归一化）', async () => {
+            const aiResult = {
+                answerText: '∠A = 60°',
+                analysis: '根据三角形内角和定理...',
+                knowledgePoints: ['三角形'],
+            };
+            mocks.mockAIService.reanswerQuestion.mockResolvedValue(aiResult);
+
+            const request = new Request('http://localhost/api/reanswer', {
+                method: 'POST',
+                body: JSON.stringify({
+                    questionText: '求图中 ∠A 的度数',
+                    language: 'zh',
+                    subject: '数学',
+                    imagesBase64: [
+                        'data:image/png;base64,AAAA',
+                        'BBBBbase64',
+                    ],
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await POST(request);
+
+            expect(response.status).toBe(200);
+            const callArgs = mocks.mockAIService.reanswerQuestion.mock.calls[0];
+            expect(callArgs[3]).toEqual([
+                { mimeType: 'image/png', base64: 'AAAA' },
+                { base64: 'BBBBbase64' },
+            ]);
         });
 
         it('应该支持英文语言', async () => {

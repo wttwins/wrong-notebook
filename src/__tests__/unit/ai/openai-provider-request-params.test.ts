@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     appConfig: { prompts: {} as { analyze?: string; similar?: string } },
     analyzePrompt: vi.fn(() => '<system>analyze</system>'),
     similarPrompt: vi.fn(() => '<system>similar</system>'),
-    geogebraPrompt: vi.fn(() => '<system>geogebra</system>'),
+    geogebraCommandsPrompt: vi.fn(() => '<system>geogebra-commands</system>'),
     reanswerPrompt: vi.fn(() => '<system>reanswer</system>'),
 }));
 
@@ -32,8 +32,9 @@ vi.mock('@/lib/ai/tag-service', () => ({
 vi.mock('@/lib/ai/prompts', () => ({
     generateAnalyzePrompt: mocks.analyzePrompt,
     generateSimilarQuestionPrompt: mocks.similarPrompt,
-    generateGeogebraPrompt: mocks.geogebraPrompt,
+    generateGeogebraCommandsPrompt: mocks.geogebraCommandsPrompt,
     generateReanswerPrompt: mocks.reanswerPrompt,
+    generateMultiImageInstruction: vi.fn((count: number) => `【多张照片说明】共 ${count} 张`),
 }));
 
 
@@ -82,9 +83,9 @@ describe('OpenAIProvider 思考参数语义（mock SDK，验证实际参数）',
         await provider.reanswerQuestion('题', 'zh', '数学');
         expect(capturedParams().thinking).toEqual(expected);
         expect(capturedParams().max_tokens).toBe(32768);
-        await provider.analyzeForGeogebra('题', '答', '析');
+        await provider.generateCommandsFromAnalysis('题', '析');
         expect(capturedParams().thinking).toEqual(expected);
-        expect(capturedParams().max_tokens).toBe(8192);
+        expect(capturedParams().max_tokens).toBe(65536);
     });
 
     it('端点未识别且无显式值时保留普通操作旧默认 disabled', async () => {
@@ -116,7 +117,7 @@ describe('OpenAIProvider 思考参数语义（mock SDK，验证实际参数）',
         expect(capturedParams().thinking).toEqual(expected);
     });
 
-    it('普通 SDK 三操作保留 32768 + disabled，GeoGebra 未知端点保留无字段', async () => {
+    it('普通 SDK 三操作与 GeoGebra 均保留 32768 + disabled', async () => {
         const { OpenAIProvider } = await import('@/lib/ai/openai-provider');
         const provider = new OpenAIProvider(BASE_CONFIG);
         mocks.completionCreate
@@ -137,9 +138,9 @@ describe('OpenAIProvider 思考参数语义（mock SDK，验证实际参数）',
         expect(capturedParams().max_tokens).toBe(32768);
         expect(capturedParams().thinking).toEqual({ type: 'disabled' });
 
-        await provider.analyzeForGeogebra('题', '答', '析');
-        expect(capturedParams().max_tokens).toBe(8192);
-        // 未知端点的旧兼容：无显式值时不发送 thinking 字段。
+        await provider.generateCommandsFromAnalysis('题', '析');
+        expect(capturedParams().max_tokens).toBe(65536);
+        // GeoGebra 自适应：未显式配置时不发送 thinking 字段（兼容要求 adaptive thinking 的端点）。
         expect(capturedParams().thinking).toBeUndefined();
     });
 

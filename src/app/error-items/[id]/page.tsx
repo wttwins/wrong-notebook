@@ -5,11 +5,13 @@ import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, CheckCircle, XCircle, RefreshCw, Trash2, Edit, Save, X, Box, Loader2, Eye, EyeOff, ImageIcon } from "lucide-react";
+import { ArrowLeft, CheckCircle, XCircle, RefreshCw, Trash2, Edit, Save, X, Box, Loader2, Eye, EyeOff, ImageIcon, RotateCcw, RotateCw } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
+import { getOriginalImages } from "@/lib/error-item-images";
+import { rotateImageDataUrl } from "@/lib/image-utils";
 import { TagInput } from "@/components/tag-input";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -18,7 +20,6 @@ import { UserProfile, Notebook } from "@/types/api";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import { getMistakeStatusLabel, normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { NotebookSelector } from "@/components/notebook-selector";
-import { GeogebraDemo } from "@/components/geogebra-demo";
 
 interface KnowledgeTag {
     id: string;
@@ -37,6 +38,7 @@ interface ErrorItemDetail {
     tags: KnowledgeTag[]; // 新的标签关联
     masteryLevel: number;
     originalImageUrl: string;
+    originalImages?: string | null;
     referenceImageUrl?: string | null;
     wrongAnswerImageUrl?: string | null;
     userNotes: string | null;
@@ -48,6 +50,7 @@ interface ErrorItemDetail {
     gradeSemester?: string | null;
     paperLevel?: string | null;
     geogebraCommands?: string | null;
+    geogebraParts?: string | null;
 }
 
 export default function ErrorDetailPage() {
@@ -55,6 +58,10 @@ export default function ErrorDetailPage() {
     const router = useRouter();
     const { t, language } = useLanguage();
     const [item, setItem] = useState<ErrorItemDetail | null>(null);
+    // 原图列表（可编辑）：新数据多图按顺序，旧数据回退单图；旋转后与 item 比对出现保存按钮
+    const [displayImages, setDisplayImages] = useState<string[]>([]);
+    const [isRotatingImage, setIsRotatingImage] = useState(false);
+    const [isSavingImages, setIsSavingImages] = useState(false);
     const [loading, setLoading] = useState(true);
     const [isEditingNotes, setIsEditingNotes] = useState(false);
     const [notesInput, setNotesInput] = useState("");
@@ -68,8 +75,6 @@ export default function ErrorDetailPage() {
 
     const [educationStage, setEducationStage] = useState<string | undefined>(undefined);
 
-    const [isAnalyzingGeogebra, setIsAnalyzingGeogebra] = useState(false);
-    const [geogebraError, setGeogebraError] = useState<string | null>(null);
     const [showQuestionImage, setShowQuestionImage] = useState(false);
     const [showReferenceImage, setShowReferenceImage] = useState(false);
     const [showOwnImage, setShowOwnImage] = useState(false);
@@ -95,6 +100,7 @@ export default function ErrorDetailPage() {
         try {
             const data = await apiClient.get<ErrorItemDetail>(`/api/error-items/${id}`);
             setItem(data);
+            setDisplayImages(getOriginalImages(data));
         } catch (error) {
             console.error(error);
             alert(t.common?.messages?.loadFailed || 'Failed to load item');
@@ -104,42 +110,37 @@ export default function ErrorDetailPage() {
         }
     };
 
-    const handleAnalyzeGeogebra = async () => {
-        if (!item) return;
-        setIsAnalyzingGeogebra(true);
-        setGeogebraError(null);
+    // 旋转详情页中的某一张原图（90° 步进，仅本地生效，需点保存才入库）
+    const handleRotateImage = async (index: number, degrees: number) => {
+        if (isRotatingImage) return;
+        setIsRotatingImage(true);
         try {
-            const result = await apiClient.post<{
-                suitable: boolean;
-                commands: string[];
-                description: string;
-            }>(`/api/error-items/${item.id}/geogebra`, {});
-
-            if (result.suitable && result.commands.length > 0) {
-                setItem({ ...item, geogebraCommands: JSON.stringify(result.commands) });
-            } else {
-                setGeogebraError(result.description || "该题目不适合用 GeoGebra 演示");
-            }
-        } catch (error: any) {
-            console.error("GeoGebra analysis failed:", error);
-            const msg = error?.data?.message || error?.message || "";
-            if (msg.includes("AI_AUTH_ERROR")) {
-                setGeogebraError("AI 认证失败，请检查设置");
-            } else if (msg.includes("AI_CONNECTION")) {
-                setGeogebraError("AI 连接失败，请检查网络");
-            } else {
-                setGeogebraError("分析失败，请稍后重试");
-            }
+            const rotated = await rotateImageDataUrl(displayImages[index], degrees);
+            setDisplayImages(prev => prev.map((img, i) => (i === index ? rotated : img)));
+        } catch (e) {
+            console.error(e);
         } finally {
-            setIsAnalyzingGeogebra(false);
+            setIsRotatingImage(false);
         }
     };
 
-    const handleSaveGeogebraCommands = async (commands: string) => {
-        if (!item) return;
-        await apiClient.put(`/api/error-items/${item.id}`, { geogebraCommands: commands });
-        setItem({ ...item, geogebraCommands: commands });
+    // 保存全部原图方向到服务端（originalImages 覆盖写，originalImageUrl 同步为第一张）
+    const handleSaveImages = async () => {
+        if (!item || isSavingImages) return;
+        setIsSavingImages(true);
+        try {
+            await apiClient.put(`/api/error-items/${item.id}`, { originalImages: displayImages });
+            await fetchItem(item.id);
+            alert(t.detail?.imageOrientationSaved || '✅ Image orientation saved!');
+        } catch (error) {
+            console.error(error);
+            alert(t.detail?.imageOrientationSaveFailed || 'Failed to save image orientation');
+        } finally {
+            setIsSavingImages(false);
+        }
     };
+
+    const imagesDirty = item ? displayImages.join('|') !== getOriginalImages(item).join('|') : false;
 
     const toggleMastery = async () => {
         if (!item) return;
@@ -529,10 +530,37 @@ export default function ErrorDetailPage() {
 
                         {item.originalImageUrl && (
                             <div className="pt-3">
-                                <Button variant="outline" size="sm" onClick={() => setShowQuestionImage(!showQuestionImage)} className="flex items-center gap-2">
-                                    {showQuestionImage ? <><EyeOff className="h-4 w-4 md:h-6 md:w-6" />隐藏原题图片</> : <><ImageIcon className="h-4 w-4 md:h-6 md:w-6" />查看原题图片</>}
-                                </Button>
-                                {showQuestionImage && <div className="mt-4"><img src={item.originalImageUrl} alt={t.detail.originalProblem || "Original Problem"} className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}
+                                <div className="flex items-center gap-2">
+                                    <Button variant="outline" size="sm" onClick={() => setShowQuestionImage(!showQuestionImage)} className="flex items-center gap-2">
+                                        {showQuestionImage ? <><EyeOff className="h-4 w-4 md:h-6 md:w-6" />隐藏原题图片</> : <><ImageIcon className="h-4 w-4 md:h-6 md:w-6" />查看原题图片</>}
+                                    </Button>
+                                    {imagesDirty && (
+                                        <Button variant="default" size="sm" onClick={handleSaveImages} disabled={isSavingImages || isRotatingImage} className="flex items-center gap-2">
+                                            <Save className="h-4 w-4" />{isSavingImages ? (t.common?.pleaseWait || "Saving...") : (t.detail?.saveImageOrientation || "保存图片方向")}
+                                        </Button>
+                                    )}
+                                </div>
+                                {showQuestionImage && (
+                                    <div className="mt-4 space-y-4">
+                                        {displayImages.map((img, idx) => (
+                                            <div key={idx} className="relative">
+                                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                <img src={img} alt={`${t.detail.originalProblem || "Original Problem"} ${idx + 1}`} className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} />
+                                                {displayImages.length > 1 && <p className="text-xs text-muted-foreground mt-1 text-center">{idx + 1} / {displayImages.length}</p>}
+                                                {/* 旋转按钮：悬浮在图片右上角（90° 步进，本地生效） */}
+                                                <div className="absolute top-2 right-2 flex gap-1">
+                                                    <Button variant="secondary" size="icon" className="h-8 w-8 bg-black/60 hover:bg-black/80 text-white border-0" title={t.common?.cropper?.rotateLeft || "Rotate left 90°"} aria-label={t.common?.cropper?.rotateLeft || "Rotate left 90°"} disabled={isRotatingImage || isSavingImages} onClick={() => handleRotateImage(idx, -90)}>
+                                                        <RotateCcw className="h-4 w-4" />
+                                                    </Button>
+                                                    <Button variant="secondary" size="icon" className="h-8 w-8 bg-black/60 hover:bg-black/80 text-white border-0" title={t.common?.cropper?.rotateRight || "Rotate right 90°"} aria-label={t.common?.cropper?.rotateRight || "Rotate right 90°"} disabled={isRotatingImage || isSavingImages} onClick={() => handleRotateImage(idx, 90)}>
+                                                        <RotateCw className="h-4 w-4" />
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                        <p className="text-xs text-muted-foreground text-center">{t.detail?.rotateImageHint || "点击旋转按钮调整方向，修改后点击「保存图片方向」入库"}</p>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </CardContent>
@@ -574,11 +602,24 @@ export default function ErrorDetailPage() {
                 </div>
 
                 <div className="space-y-6">
-                    {item.geogebraCommands ? (
-                        <GeogebraDemo commands={item.geogebraCommands} height={700} showToolBar={true} showAlgebraInput={false} showMenuBar={false} onRegenerate={handleAnalyzeGeogebra} onSaveCommands={handleSaveGeogebraCommands} />
-                    ) : (
-                        <div className="rounded-lg border border-dashed p-4"><div className="flex items-center justify-between"><div className="flex items-center gap-2 text-sm text-muted-foreground"><Box className="h-4 w-4 md:h-6 md:w-6" /><span>GeoGebra 动态演示</span></div><Button variant="outline" size="sm" onClick={() => handleAnalyzeGeogebra()} disabled={isAnalyzingGeogebra}>{isAnalyzingGeogebra ? <><Loader2 className="mr-2 h-4 w-4 md:h-6 md:w-6 animate-spin" />AI 分析中...</> : <><Box className="mr-2 h-4 w-4 md:h-6 md:w-6" />生成演示</>}</Button></div>{geogebraError && <p className="text-xs text-muted-foreground mt-2">{geogebraError}</p>}<p className="text-xs text-muted-foreground mt-2">AI 将判断本题是否可以用 GeoGebra 进行动态演示，如适合则自动生成交互式图形</p></div>
-                    )}
+                    <Link href={`/error-items/${item.id}/geogebra`} className="block">
+                        <div className="rounded-lg border border-dashed p-4 hover:bg-muted/40 transition-colors">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                    <Box className="h-4 w-4 md:h-6 md:w-6" />
+                                    <span>{t.geogebra?.title || "GeoGebra 动态演示"}</span>
+                                </div>
+                                <Button variant="outline" size="sm">
+                                    <Box className="mr-2 h-4 w-4 md:h-6 md:w-6" />{t.geogebra?.generate || "生成 GGB 命令"}
+                                </Button>
+                            </div>
+                            <p className="text-xs text-muted-foreground mt-2">
+                                {item.geogebraParts || item.geogebraCommands
+                                    ? "本题已保存 GeoGebra 演示，点击进入子页面查看与调整"
+                                    : "AI 将先解析题目并判断能否动态演示，适合时生成构造步骤与交互式图形"}
+                            </p>
+                        </div>
+                    </Link>
 
                     <Card><CardHeader><div className="flex justify-between items-center"><CardTitle>{t.detail.yourNotes}</CardTitle>{!isEditingNotes && <Button variant="ghost" size="sm" onClick={startEditingNotes}><Edit className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.detail.editNotes || "Edit"}</Button>}</div></CardHeader><CardContent>{isEditingNotes ? (<div className="space-y-3"><Textarea value={notesInput} onChange={e => setNotesInput(e.target.value)} placeholder={t.detail.notesPlaceholder || "Enter your notes..."} rows={5} className="w-full" /><div className="flex gap-2"><Button size="sm" onClick={saveNotes}><Save className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.common.save || "Save"}</Button><Button size="sm" variant="outline" onClick={cancelEditingNotes}><X className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.common.cancel || "Cancel"}</Button></div></div>) : <div className="whitespace-pre-wrap">{item.userNotes ? <p className="text-foreground">{item.userNotes}</p> : <p className="text-muted-foreground italic">{t.detail.noNotes}</p>}</div>}</CardContent></Card>
                 </div>
@@ -591,19 +632,25 @@ export default function ErrorDetailPage() {
                         className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
                         onClick={() => setIsImageViewerOpen(false)}
                     >
-                        <div className="relative max-w-7xl max-h-full">
+                        <div className="relative max-w-7xl max-h-full overflow-y-auto">
                             <button
                                 className="absolute -top-12 right-0 text-white hover:text-gray-300 text-lg font-semibold bg-black/50 px-4 py-2 rounded"
                                 onClick={() => setIsImageViewerOpen(false)}
                             >
                                 {t.detail?.close || '✕ Close'}
                             </button>
-                            <img
-                                src={item.originalImageUrl}
-                                alt="Full size"
-                                className="max-w-full max-h-[90vh] object-contain rounded-lg"
-                                onClick={(e) => e.stopPropagation()}
-                            />
+                            <div className="space-y-4">
+                                {displayImages.map((img, idx) => (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                        key={idx}
+                                        src={img}
+                                        alt={displayImages.length > 1 ? `Full size ${idx + 1}/${displayImages.length}` : 'Full size'}
+                                        className="max-w-full max-h-[90vh] object-contain rounded-lg"
+                                        onClick={(e) => e.stopPropagation()}
+                                    />
+                                ))}
+                            </div>
                             <p className="text-center text-white/70 text-sm mt-4">
                                 {t.detail?.clickOutside || 'Click outside to close'}
                             </p>

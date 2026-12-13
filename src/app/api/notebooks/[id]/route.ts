@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { getServerSession } from "next-auth";
 import { unauthorized, forbidden, notFound, badRequest, internalError } from "@/lib/api-errors";
+import { getAppConfig } from "@/lib/config";
+import { resolveCandidateModels } from "@/lib/ai/model-list";
 import { createLogger } from "@/lib/logger";
 
 const logger = createLogger('api:notebooks:id');
@@ -92,17 +94,35 @@ export async function PUT(
         }
 
         const body = await req.json();
-        const { name } = body;
+        const { name, llmModel } = body;
 
         if (!name || !name.trim()) {
             return badRequest("Notebook name is required");
         }
 
+        const updateData: { name: string; llmModel?: string | null } = {
+            name: name.trim(),
+        };
+
+        // 错题本模型选择：null/'' → 清空（回退系统默认）；必须为当前候选列表中的模型名
+        if (llmModel !== undefined) {
+            if (llmModel === null || llmModel === '') {
+                updateData.llmModel = null;
+            } else if (typeof llmModel === 'string') {
+                const config = getAppConfig();
+                const { models } = resolveCandidateModels(config.aiProvider, config);
+                if (!models.includes(llmModel)) {
+                    return badRequest("Unknown model");
+                }
+                updateData.llmModel = llmModel;
+            } else {
+                return badRequest("Invalid llmModel");
+            }
+        }
+
         const updated = await prisma.subject.update({
             where: { id },
-            data: {
-                name: name.trim(),
-            },
+            data: updateData,
             include: {
                 _count: {
                     select: {

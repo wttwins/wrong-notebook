@@ -1,6 +1,7 @@
 import { AzureOpenAI } from "openai";
-import { AIService, ParsedQuestion, DifficultyLevel, ReanswerQuestionResult, GeogebraAnalysisResult } from "./types";
-import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateReanswerPrompt, generateGeogebraPrompt } from './prompts';
+import { AIService, ParsedQuestion, DifficultyLevel, ReanswerQuestionResult, GeogebraAnalysisResult, AnalyzeImageInput } from "./types";
+import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateReanswerPrompt, generateGeogebraCommandsPrompt } from './prompts';
+import { extractJsonObject } from './json-extract';
 import { getAppConfig } from '../config';
 import { safeParseParsedQuestion } from './schema';
 import { getMathTagsFromDB, getTagsFromDB } from './tag-service';
@@ -147,6 +148,16 @@ export class AzureOpenAIProvider implements AIService {
         subject?: string | null,
         gradeSemester?: string | null
     ): Promise<ParsedQuestion> {
+        return this.analyzeImages([{ base64: imageBase64, mimeType }], language, grade, subject, gradeSemester);
+    }
+
+    async analyzeImages(
+        images: AnalyzeImageInput[],
+        language: 'zh' | 'en' = 'zh',
+        grade?: 7 | 8 | 9 | 10 | 11 | 12 | null,
+        subject?: string | null,
+        gradeSemester?: string | null
+    ): Promise<ParsedQuestion> {
         const config = getAppConfig();
 
         // 从数据库获取各学科标签（参考 openai-provider.ts）
@@ -159,6 +170,7 @@ export class AzureOpenAIProvider implements AIService {
 
         const systemPrompt = generateAnalyzePrompt(language, grade, subject, {
             customTemplate: config.prompts?.analyze,
+            imageCount: images.length,
             prefetchedMathTags,
             prefetchedPhysicsTags,
             prefetchedChemistryTags,
@@ -166,11 +178,18 @@ export class AzureOpenAIProvider implements AIService {
             prefetchedEnglishTags,
         }, gradeSemester);
 
+        // 多图按顺序追加为多个 image_url part
+        const imageParts = images.map(img => ({
+            type: "image_url" as const,
+            image_url: { url: `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}` },
+        }));
+        const totalImageSize = images.reduce((sum, img) => sum + img.base64.length, 0);
+
         logger.box('🔍 AI Image Analysis Request', {
             provider: 'Azure OpenAI',
             endpoint: this.endpoint,
-            imageSize: `${imageBase64.length} bytes`,
-            mimeType,
+            imageCount: images.length,
+            imageSize: `${totalImageSize} bytes`,
             model: this.model,
             deployment: this.deployment,
             language,
@@ -188,14 +207,7 @@ export class AzureOpenAIProvider implements AIService {
                     },
                     {
                         role: "user",
-                        content: [
-                            {
-                                type: "image_url",
-                                image_url: {
-                                    url: `data:${mimeType};base64,${imageBase64}`,
-                                },
-                            },
-                        ],
+                        content: imageParts,
                     },
                 ],
                 max_tokens: 8192,
@@ -300,10 +312,14 @@ Knowledge Points: ${knowledgePoints.join(", ")}
         questionText: string,
         language: 'zh' | 'en' = 'zh',
         subject?: string | null,
-        imageBase64?: string,
+        images?: AnalyzeImageInput[],
         gradeSemester?: string | null
     ): Promise<ReanswerQuestionResult> {
-        const prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);
+        let prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);
+        if (images && images.length > 1) {
+            const { generateMultiImageInstruction } = await import('./prompts');
+            prompt += '\n\n' + generateMultiImageInstruction(images.length);
+        }
 
         logger.box('🔄 Reanswer Question Request', {
             provider: 'Azure OpenAI',
@@ -312,23 +328,25 @@ Knowledge Points: ${knowledgePoints.join(", ")}
             deployment: this.deployment,
             questionLength: questionText.length,
             subject: subject || 'auto',
-            hasImage: !!imageBase64
+            imageCount: images?.length || 0
         });
         logger.debug({ prompt }, 'Full prompt');
 
         try {
-            // 根据是否有图片构建不同的消息内容
+            // 根据是否有图片构建不同的消息内容（多张图按顺序追加）
             let userContent: AzureUserContent = "请根据上述题目提供答案和解析。";
-            if (imageBase64) {
-                // 如果有图片，构建多模态消息
-                const imageUrl = imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}`;
-                logger.debug({ imageLength: imageUrl.length }, 'Image added to request');
+            if (images && images.length > 0) {
+                const imageParts = images.map(img => {
+                    const url = img.base64.startsWith('data:') ? img.base64 : `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}`;
+                    return { type: "image_url" as const, image_url: { url } };
+                });
+                logger.debug({ imageCount: images.length }, 'Images added to request');
                 userContent = [
                     { type: "text", text: "请结合图片和题目描述提供答案和解析。" },
-                    { type: "image_url", image_url: { url: imageUrl } }
+                    ...imageParts
                 ];
             } else {
-                logger.debug({ imageBase64Type: typeof imageBase64, hasValue: !!imageBase64 }, 'No image data');
+                logger.debug({ hasImages: !!images?.length }, 'No image data');
             }
 
             const response = await this.client.chat.completions.create({
@@ -377,57 +395,81 @@ Knowledge Points: ${knowledgePoints.join(", ")}
         }
     }
 
-    async analyzeForGeogebra(questionText: string, answerText: string, analysis: string, previousErrors?: string): Promise<GeogebraAnalysisResult> {
-        const prompt = generateGeogebraPrompt(questionText, answerText, analysis, previousErrors);
+    /** GeoGebra 请求底座：发送提示词（可附题目图片）→ 提取 JSON 对象。空响应/非法 JSON 自动重试一次 */
+    private async geogebraRequest(prompt: string, images?: AnalyzeImageInput[]): Promise<Record<string, unknown>> {
+        try {
+            let lastError: Error | null = null;
+            const userContent: string | Array<
+                | { type: "text"; text: string }
+                | { type: "image_url"; image_url: { url: string } }
+            > =
+                images && images.length > 0
+                    ? [
+                        { type: "text", text: "请按提示词要求输出 JSON。" },
+                        ...images.map((img): { type: "image_url"; image_url: { url: string } } => ({
+                            type: "image_url",
+                            image_url: { url: `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}` },
+                        })),
+                    ]
+                    : "请按提示词要求输出 JSON。";
+            for (let attempt = 1; attempt <= 2; attempt++) {
+                const response = await this.client.chat.completions.create({
+                    model: this.deployment,
+                    messages: [
+                        { role: "system", content: prompt },
+                        { role: "user", content: userContent }
+                    ],
+                    max_tokens: 4096,
+                });
+
+                const text = response.choices[0]?.message?.content || '';
+                // 记录模型返回的完整结果，与 GeoGebra prompt sent 日志对照排查
+                logger.info({ result: text, attempt }, 'GeoGebra prompt result');
+
+                if (!text) {
+                    // 模型偶发返回空内容，重试一次
+                    lastError = new Error("Empty response from AI");
+                    continue;
+                }
+
+                const parsed = extractJsonObject(text);
+                if (!parsed) {
+                    lastError = new Error("AI_RESPONSE_INVALID: GeoGebra 响应不是合法 JSON");
+                    continue;
+                }
+                return parsed;
+            }
+            throw lastError ?? new Error("Empty response from AI");
+        } catch (error) {
+            logger.error({ error, stack: error instanceof Error ? error.stack : undefined }, 'Error during GeoGebra analysis');
+            this.handleError(error);
+            throw error;
+        }
+    }
+
+    async generateCommandsFromAnalysis(questionText: string, analysisText: string, previousErrors?: string, images?: AnalyzeImageInput[]): Promise<GeogebraAnalysisResult> {
+        const prompt = generateGeogebraCommandsPrompt(questionText, analysisText, previousErrors);
 
         logger.info({
             provider: 'Azure OpenAI',
             model: this.model,
             deployment: this.deployment,
             questionLength: questionText.length,
-        }, 'GeoGebra Analysis Request');
+            imageCount: images?.length || 0,
+        }, 'GeoGebra commands request');
 
-        try {
-            const response = await this.client.chat.completions.create({
-                model: this.deployment,
-                messages: [
-                    { role: "system", content: prompt },
-                    { role: "user", content: "请分析上述题目并生成 GeoGebra 演示命令。" }
-                ],
-                max_tokens: 4096,
-            });
+        // 记录发送给模型的完整提示词，便于排查生成质量问题
+        logger.info({ prompt }, 'GeoGebra prompt sent');
 
-            const text = response.choices[0]?.message?.content || '';
-            logger.debug({ rawResponse: text }, 'GeoGebra AI raw response');
+        const parsed = await this.geogebraRequest(prompt, images);
 
-            if (!text) throw new Error("Empty response from AI");
-
-            // Extract JSON from response (handle possible markdown code blocks)
-            let jsonStr = text.trim();
-            const jsonMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
-            if (jsonMatch) {
-                jsonStr = jsonMatch[1].trim();
-            }
-
-            // Try to find JSON object
-            const objStart = jsonStr.indexOf('{');
-            const objEnd = jsonStr.lastIndexOf('}');
-            if (objStart !== -1 && objEnd !== -1) {
-                jsonStr = jsonStr.substring(objStart, objEnd + 1);
-            }
-
-            const parsed = JSON.parse(jsonStr);
-
-            return {
-                suitable: Boolean(parsed.suitable),
-                commands: Array.isArray(parsed.commands) ? parsed.commands : [],
-                description: parsed.description || "",
-            };
-        } catch (error) {
-            logger.error({ error, stack: error instanceof Error ? error.stack : undefined }, 'Error during GeoGebra analysis');
-            this.handleError(error);
-            throw error;
-        }
+        return {
+            suitable: Boolean(parsed.suitable),
+            commands: Array.isArray(parsed.commands)
+                ? parsed.commands.filter((c): c is string => typeof c === 'string' && c.trim() !== "")
+                : [],
+            description: typeof parsed.description === 'string' ? parsed.description : "",
+        };
     }
 
     private handleError(error: unknown) {

@@ -3,13 +3,16 @@ import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { getServerSession } from "next-auth";
 import { calculateGrade } from "@/lib/grade-calculator";
-import { unauthorized, internalError } from "@/lib/api-errors";
+import { unauthorized, internalError, badRequest } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
 import { findParentTagIdForGrade } from "@/lib/tag-recognition";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 
 const logger = createLogger('api:error-items');
+
+/** 一次录入允许的最大图片张数（与 /api/analyze 一致） */
+const MAX_IMAGES = 5;
 
 export async function POST(req: Request) {
     logger.info('POST /api/error-items called');
@@ -27,11 +30,24 @@ export async function POST(req: Request) {
             mistakeStatus,
             knowledgePoints,
             originalImageUrl,
+            originalImages,
             subjectId,
             gradeSemester,
             paperLevel,
             geogebraCommands,
         } = body;
+
+        // 多图校验：数组、长度 ≤5、每项为字符串；合法时以 JSON 数组落库，否则为 null（旧数据兼容）
+        let originalImagesJson: string | null = null;
+        if (originalImages !== undefined && originalImages !== null) {
+            if (!Array.isArray(originalImages) || originalImages.some(item => typeof item !== 'string' || !item)) {
+                return badRequest("originalImages 必须是非空字符串数组");
+            }
+            if (originalImages.length > MAX_IMAGES) {
+                return badRequest(`图片数量超出上限，一次最多 ${MAX_IMAGES} 张`);
+            }
+            originalImagesJson = JSON.stringify(originalImages);
+        }
 
         // 记录请求参数（不记录完整图片数据）
         logger.debug({
@@ -164,6 +180,7 @@ export async function POST(req: Request) {
                     userId: user.id,
                     subjectId: subjectId || undefined,
                     originalImageUrl,
+                    originalImages: originalImagesJson,
                     questionText,
                     answerText,
                     analysis,
